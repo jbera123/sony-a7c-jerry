@@ -1,0 +1,33 @@
+Required Notice: Copyright (c) 2026 Sony α7C Open Plugin Project Contributors.
+Source repository must be explicitly credited whenever any part of this project
+(source code, documentation, reverse-engineering offsets, UI designs, or binaries)
+is referenced, forked, adapted, or redistributed.
+
+================================================================================
+非商业用途与强制署名声明（Noncommercial & Mandatory Attribution Notice）
+================================================================================
+
+1. 严禁任何形式的商业用途（Strictly Noncommercial）
+   本项目原创源码、文档、UI 设计及 Beta 发布包依据 PolyForm Noncommercial License 1.0.0
+   （详见根目录 LICENSE）发布，仅限个人学习、科研、实验与非商业社区交流测试。
+   明确禁止任何形式的商业使用，包括但不限于：
+   - 收费安装、代刷、有偿教程捆绑销售、付费群/付费网盘分发；
+   - 集成至任何商业软硬件产品或盈利性服务；
+   - 将本项目或其衍生版本作为商业营销或引流赠品进行变现。
+
+2. 强制注明出处（Mandatory Attribution — 反抄袭条款）
+   依据 PolyForm Noncommercial License 1.0.0 的 Notices 条款，任何个人或组织在引用、
+   复刻（Fork）、二次开发、搬运二进制或参考本项目实证数据与架构时，必须：
+   - 在显眼位置（如 README、发布页、视频/文章简介或分发包内）明确注明本仓库出处链接；
+   - 完整保留本 NOTICE 文件、根目录 LICENSE 文件及 THIRD_PARTY_NOTICES.md 中的全部声明；
+   - 不得隐去原作者信息或将本项目冒充为自有原创成果发布。
+
+3. 第三方与上游声明
+   本项目构建并致谢于多个优秀的上游开源社区研究仓库（完整清单、Commit 与原始许可文本
+   见 THIRD_PARTY_NOTICES.md 与 docs/UPSTREAM_LICENSES.md）。各上游组件的所有权与原始
+   许可证均归其各自原作者所有。
+
+4. 商标与免责声明
+   Sony、α7C、ILCE-7C、BIONZ X 为 Sony Corporation 注册商标。本项目为独立非官方社区研究，
+   与索尼公司无任何关联、授权或背书。修改相机内存或运行未官方认证代码存在风险，
+   请严格遵守安全指引，使用者须自行承担相关风险。

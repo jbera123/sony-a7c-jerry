@@ -1,0 +1,40 @@
+src/mlv2 — Sony ILCE-7C (α7C) FW 2.00 Mod Loader v2 Port
+======================================================
+
+License: MIT
+
+Derived from:
+  Repository : https://github.com/ivica00/bionz-x-research
+  Commit     : 5fcef14f0c441312f91a66c4a91d5572081e1b00
+  Source dir : tools/native_camera/mlv2/, tools/native_camera/mods_tab_look_layout.h,
+               tools/native_camera/probe_start.S, tools/research/pack_mod*.py
+
+MIT License:
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+ILCE-7C FW 2.00 (39119_05.2021111501) Fixes Applied:
+  1. mlv2.h (MLV2_TARGET_A7C): Corrected -0x40 PLT offset bug:
+     - MLV2_SET_TEXT_OFF: 0x181c44u -> 0x181c84u (_ZN9GEN_Label13setTextDirectEPKc)
+     - MLV2_SET_MODE_OFF: 0x188b3cu -> 0x188b7cu (_ZN2ux6wgtsys6Widget7setModeENS1_10WidgetModeE)
+  2. core.c (MLV2_TARGET_A7C): Fixed REF_OP_NEW Thumb PLT bit 0:
+     - REF_OP_NEW: (REF_LIBOBJ_BASE + 0x001084d0u) -> (REF_LIBOBJ_BASE + 0x001084d1u)
+       (_Znwj in libObj.so starts with Thumb PLT veneer `bx pc; nop` at +0x1084d0,
+        requiring Thumb entry bit 0 = 1 when called via `blx`).
+  3. build_a7c.sh: Enforced Cortex-A5 softfp ABI flags
+     (-mcpu=cortex-a5 -mfpu=vfpv3-d16 -mfloat-abi=softfp) across all artifacts.

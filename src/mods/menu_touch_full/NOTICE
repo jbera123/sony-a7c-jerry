@@ -1,0 +1,38 @@
+src/mods/menu_touch_full — Sony ILCE-7C (α7C) FW 2.00 Full-Menu Touch Mod
+==========================================================================
+
+License: MIT
+
+Derived from:
+  Repository : https://github.com/ivica00/bionz-x-research
+  Commit     : 5fcef14f0c441312f91a66c4a91d5572081e1b00
+  Source dir : mods/menu_touch_full/
+
+MIT License:
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+ILCE-7C FW 2.00 (39119_05.2021111501) Porting Notes:
+  1. All firmware symbol/vtable/hook addresses are derived directly from extracted
+     stock FW 2.00 binaries (.lab/bins/{libObj.so,viewUnified2.so,CautionConfig.so})
+     under synthetic non-overlapping reference bases in reference_layout_ilce7c.txt
+     and relocated dynamically via SMOD v2 RLC1 (/proc/self/maps).
+  2. Uses direct g_pEvtMgr dereference (`rd32(MT_EVMGR_SLOT, 0u)`) matching libObj.so
+     `0x01488ea0` and Thumb PLT veneer `_Znwj@plt` (`+0x1084d1u`).
+  3. Build enforces Cortex-A5 / VFPv3-D16 / softfp ABI (`-mcpu=cortex-a5 -mfpu=vfpv3-d16
+     -mfloat-abi=softfp`) with zero NEON instructions and zero ABS/GOT relocations.

@@ -1,0 +1,176 @@
+/* MIT License - See NOTICE in src/mods/look_picker/
+ * Standalone CLI helper for zvc_fl4.ko on Sony ILCE-7C FW 2.00.
+ * Zero RWX PT_LOAD segments, Cortex-A5 softfp ABI, pure Linux EABI syscalls.
+ *
+ * Commands:
+ *   zvc_ctl load                Load 18 look packets (0x7E5C), commit catalog (0x7E5E), apply 0
+ *   zvc_ctl apply <slot> [hex]  Call FD_APPLY (0x7E5D) with packed word in r1, slot in r2
+ *   zvc_ctl sel <slot>          Call FD_SEL (0x7E57) with slot in r2
+ *   zvc_ctl stat                Call FD_STAT (0x7E59) (prints status to kernel log)
+ */
+#include <stdint.h>
+#include "zvc_looks_data.h"
+
+#define ZVC_FD_SEL     0x7E57u
+#define ZVC_FD_STAT    0x7E59u
+#define ZVC_FD_LOAD    0x7E5Cu
+#define ZVC_FD_APPLY   0x7E5Du
+#define ZVC_FD_CATALOG 0x7E5Eu
+
+#define ZVC_CATALOG_DIGEST 0x5c6715ffu
+#define ZVC_CATALOG_COMMIT 0x100u
+#define ZVC_NEUTRAL_WORD (9u | (9u << 5) | (9u << 10) | (9u << 15) | (0u << 20) | (10u << 24))
+
+static long sc3(long n, long a, long b, long c) {
+    register long r0 __asm__("r0") = a;
+    register long r1 __asm__("r1") = b;
+    register long r2 __asm__("r2") = c;
+    register long r7 __asm__("r7") = n;
+    __asm__ volatile("svc #0" : "+r"(r0) : "r"(r1), "r"(r2), "r"(r7) : "memory");
+    return r0;
+}
+
+static void write_str(int fd, const char *s) {
+    long len = 0;
+    while (s[len]) len++;
+    if (len > 0) (void)sc3(4, fd, (long)s, len);
+}
+
+static void write_i32(int fd, int32_t v) {
+    char buf[16];
+    int pos = 0;
+    uint32_t u;
+    if (v < 0) {
+        buf[pos++] = '-';
+        u = (uint32_t)(-v);
+    } else {
+        u = (uint32_t)v;
+    }
+    char rev[12];
+    int r = 0;
+    do {
+        uint32_t q = 0;
+        while (u >= 10u) { u -= 10u; q++; }
+        rev[r++] = (char)('0' + (int)u);
+        u = q;
+    } while (u);
+    while (r > 0) buf[pos++] = rev[--r];
+    buf[pos] = '\0';
+    write_str(fd, buf);
+}
+
+static int streq(const char *a, const char *b) {
+    while (*a && *a == *b) { a++; b++; }
+    return *a == '\0' && *b == '\0';
+}
+
+static int parse_u32(const char *s, uint32_t *out) {
+    if (!s || !*s) return -1;
+    uint32_t base = 10u;
+    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
+        base = 16u;
+        s += 2;
+        if (!*s) return -1;
+    }
+    uint32_t v = 0;
+    for (; *s; s++) {
+        uint32_t d;
+        char c = *s;
+        if (c >= '0' && c <= '9') d = (uint32_t)(c - '0');
+        else if (base == 16u && c >= 'a' && c <= 'f') d = (uint32_t)(c - 'a' + 10);
+        else if (base == 16u && c >= 'A' && c <= 'F') d = (uint32_t)(c - 'A' + 10);
+        else return -1;
+        v = v * base + d;
+    }
+    *out = v;
+    return 0;
+}
+
+static int zvc_call(uint32_t cmd, uint32_t r1_val, uint32_t r2_val) {
+    return (int)sc3(4, (long)cmd, (long)r1_val, (long)r2_val);
+}
+
+int zvc_main(int argc, char **argv) {
+    if (argc < 2) {
+        write_str(2, "usage: zvc_ctl load|apply <slot> [packed]|sel <slot>|stat\n");
+        return 2;
+    }
+    const char *cmd = argv[1];
+    if (streq(cmd, "load")) {
+        int rc = zvc_call(ZVC_FD_CATALOG, 0u, ZVC_LOOK_COUNT);
+        if (rc != 0) {
+            write_str(2, "FD_CATALOG begin failed rc=");
+            write_i32(2, rc);
+            write_str(2, "\n");
+            return 1;
+        }
+        for (uint32_t i = 0; i < ZVC_LOOK_COUNT; i++) {
+            rc = zvc_call(ZVC_FD_LOAD, (uint32_t)(uintptr_t)zvc_look_packets[i], ZVC_PKT_BYTES);
+            if (rc != 0) {
+                write_str(2, "FD_LOAD failed slot=");
+                write_i32(2, (int32_t)(i + 1u));
+                write_str(2, " rc=");
+                write_i32(2, rc);
+                write_str(2, "\n");
+                return 1;
+            }
+        }
+        rc = zvc_call(ZVC_FD_CATALOG, ZVC_CATALOG_DIGEST, ZVC_CATALOG_COMMIT);
+        if (rc != 0) {
+            write_str(2, "FD_CATALOG commit failed rc=");
+            write_i32(2, rc);
+            write_str(2, "\n");
+            return 1;
+        }
+        rc = zvc_call(ZVC_FD_APPLY, ZVC_NEUTRAL_WORD, 0u);
+        write_str(1, "ZVC_LOAD_OK count=");
+        write_i32(1, (int32_t)ZVC_LOOK_COUNT);
+        write_str(1, " apply0_rc=");
+        write_i32(1, rc);
+        write_str(1, "\n");
+        return rc == 0 ? 0 : 1;
+    }
+    if (streq(cmd, "apply")) {
+        if (argc < 3) return 2;
+        uint32_t slot = 0, packed = ZVC_NEUTRAL_WORD;
+        if (parse_u32(argv[2], &slot) != 0) return 2;
+        if (argc >= 4 && parse_u32(argv[3], &packed) != 0) return 2;
+        int rc = zvc_call(ZVC_FD_APPLY, packed, slot);
+        write_str(1, "ZVC_APPLY slot=");
+        write_i32(1, (int32_t)slot);
+        write_str(1, " rc=");
+        write_i32(1, rc);
+        write_str(1, "\n");
+        return rc == 0 ? 0 : 1;
+    }
+    if (streq(cmd, "sel")) {
+        if (argc < 3) return 2;
+        uint32_t slot = 0;
+        if (parse_u32(argv[2], &slot) != 0) return 2;
+        int rc = zvc_call(ZVC_FD_SEL, 0u, slot);
+        write_str(1, "ZVC_SEL slot=");
+        write_i32(1, (int32_t)slot);
+        write_str(1, " rc=");
+        write_i32(1, rc);
+        write_str(1, "\n");
+        return rc == 0 ? 0 : 1;
+    }
+    if (streq(cmd, "stat")) {
+        int rc = zvc_call(ZVC_FD_STAT, 0u, 0u);
+        write_str(1, "ZVC_STAT rc=");
+        write_i32(1, rc);
+        write_str(1, "\n");
+        return rc == 0 ? 0 : 1;
+    }
+    write_str(2, "unknown command\n");
+    return 2;
+}
+
+__attribute__((naked)) void _start(void) {
+    __asm__ volatile(
+        "ldr r0, [sp]\n"
+        "add r1, sp, #4\n"
+        "bl zvc_main\n"
+        "mov r7, #1\n"
+        "svc #0\n");
+}

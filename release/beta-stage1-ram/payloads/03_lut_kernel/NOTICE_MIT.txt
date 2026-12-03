@@ -1,0 +1,31 @@
+zvc_fl4.ko & zvc_ctl.elf — MIT License Notice
+=============================================
+
+1. zvc_fl4.ko (14,252 bytes, SHA-256: cc8bc5de7c0db6a613d11c8b2556f6ad621f3a865814607bc5153db853649963)
+   Upstream origin: Sony ILCE-7C FW 2.00 kernel module port from the early MIT branch of
+   ZV-E10-Custom-LUT (https://github.com/dino2048/ZV-E10-Custom-LUT), redistributed under MIT
+   via a7c-look-picker/vendor/zvc_fl4.ko (https://github.com/harrisonzhenghanyu-web/a7c-look-picker).
+
+   Copyright (c) 2026 dino2048
+
+   Permission is hereby granted, free of charge, to any person obtaining a copy
+   of this software and associated documentation files (the "Software"), to deal
+   in the Software without restriction, including without limitation the rights
+   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+   copies of the Software, and to permit persons to whom the Software is
+   furnished to do so, subject to the following conditions:
+
+   The above copyright notice and this permission notice shall be included in all
+   copies or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.
+
+2. zvc_ctl.elf (39,468 bytes, SHA-256: 2cbdfe74076db68873080b25b2cbf77988307d5fd372ee1e70e546bb0fc14c54)
+   Clean-room ARMv7 Cortex-A5 softfp loader CLI (zero RWX PT_LOAD) built from src/mods/look_picker/zvc_ctl.c.
+   Embeds the 18-slot default LUT catalog derived from MIT vendor/zvc_all_sel1.elf.

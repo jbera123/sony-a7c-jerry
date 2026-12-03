@@ -1,0 +1,39 @@
+# Private camera dumps, extracted binaries, QEMU overlays, builds, and logs
+/.lab/
+beta_logs/
+
+# Read-only upstream reference checkouts
+/refs/
+
+# Build & staging outputs
+/build/
+/dist/
+/out/
+/artifacts/
+
+# Python virtual environments & caches
+/.venv/
+/venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Defense-in-depth: never commit proprietary Sony dumps, backups, or receipts anywhere
+*.raw
+*.qcow2
+*.wbi
+a7c_emmc.img
+Backup.bin
+BACKUP.BIN
+av-cam.bin
+AV-CAM.BIN
+vmlinux.bin
+VMLINUX.BIN
+initrd.img
+INITRD.IMG
+submicro_frames*.bin
+*-receipt-*.json
+*.bak
+.mcp.json
+.DS_Store
+Thumbs.db

@@ -1,0 +1,31 @@
+# 上游参考仓库出处与许可证边界（Upstream Provenance & Licenses）
+
+所有上游参考仓库均以只读形式克隆于 `refs/`（已在 `.gitignore` 中忽略，当前精确快照记录于 `refs/UPSTREAM_MANIFEST.json`）。本项目任何引用或封装上游代码/预编译件的产物，必须严格遵守下表各仓库的许可证与兼容性边界。
+
+---
+
+## 一、上游仓库与许可证清单
+
+| 仓库 | 本地克隆 Commit（HEAD） | 许可证 | 本项目参考/复用范围 | 关键合规约束 |
+| --- | --- | --- | --- | --- |
+| [`ivica00/bionz-x-research`](https://github.com/ivica00/bionz-x-research) | `5fcef14f0c441312f91a66c4a91d5572081e1b00` | **MIT**（`emulators/qemu-a7c`、`a6400`、`a6000` 为 **GPL-2.0**） | SMOD v2 / `mlv2 --target a7c` 加载底座、`a7c_layout.py`、`MenuTouchFull`、阶段 3 `.mod` 扩展、`qemu-a7c` 离线沙盒 | MIT 部分可与本项目自由集成并保留版权声明；`qemu-a7c` 为独立宿主机端 GPL-2.0 仿真器，不链接进相机端产物 |
+| [`harrisonzhenghanyu-web/a7c-look-picker`](https://github.com/harrisonzhenghanyu-web/a7c-look-picker) | `343c6199e038d5127783c5ccd3e2f59714fd318c` | **PolyForm Noncommercial 1.0.0**（其 `vendor/zvc_fl4.ko` 与 `vendor/zvc_all_sel1.elf` 按其 `NOTICE` 声明以 **MIT** 分发） | α7C 2.00 实机验证的 `zvc_fl4.ko`、`zvc_all_sel1.elf`、`FD_APPLY (0x7E5D)` 寄存器传参协议与 `ux::wgtsys` 触控浮层参考 | **PolyForm NC 1.0.0 严格限非商业用途**，且**不得与 GPL-3.0 代码直接混编为同一二进制**；分发 `vendor/` 二进制须保留原 `NOTICE` 与 MIT 声明 |
+| [`dino2048/ZV-E10-Custom-LUT`](https://github.com/dino2048/ZV-E10-Custom-LUT) | `a30b0180b7cffffc8d2d37266976d37e34464729` | **GPL-3.0**（早期历史快照曾为 MIT，`a7c-look-picker/vendor/zvc_fl4.ko` 源自该早期 MIT 分支） | 7 项实时微调（`zvc_pack_adjust`）设计、SD 卡 `/ZVC/` 只读 FAT32/exFAT 热导入方案、`boot.guard` 与 WBI 文档思路 | **GPL-3.0 强传染性**：若直接链接或衍生其当前 HEAD（GPL-3.0）代码，对应产物必须整体采用 GPL-3.0，且**严禁混入** PolyForm NC 1.0.0 代码 |
+| [`dino2048/zv-e10-toolkit`](https://github.com/dino2048/zv-e10-toolkit) | `c7dc46e681d6d0d14e4db1b14d59d3611ed04018` | **MIT** | Windows USB / Service Mode 通信规范、单线程持久会话、安全备份与下线流程 | 保留 MIT 版权与许可声明 |
+| [`nolan2628/ZVE10-Plugin`](https://github.com/nolan2628/ZVE10-Plugin) | `b5ebe44b5b0c2fb500187f883eaa6e5e5bfea47e` | **GPL-3.0** | 参考其 `tools/verify_elf_abi.py` 的 ELF32/ARM/GLIBC 检查思路（本项目 `tools/verify_elf_abi.py` 为独立零依赖重写实现） | 若直接复用其源码，须遵守 GPL-3.0 约束 |
+| [`PCIEARIA/A6400-Extra-Menu`](https://github.com/PCIEARIA/A6400-Extra-Menu) | `542bac010c4e90dd5f01e79ee4e8fe166ae34706` | **PolyForm Noncommercial 1.0.0** | 参考早期原生菜单/RAM 注入经验与反面边界（`Required Notice: Copyright 2026 A6400 Extra-Menu contributors.`） | **严格限非商业用途**；须保留 `Required Notice:`；不得与 GPL-3.0 二进制混编 |
+| [`ma1co/Sony-PMCA-RE`](https://github.com/ma1co/Sony-PMCA-RE) | `a82f5baaa8e9c3d9f28f94699e860fb2e48cc8e0` | **MIT** | `pmca.usb.sony` / `pmca.commands.usb` USB 服务模式与只读 `FileControl` 传输层 | 保留 MIT 版权与许可声明 |
+
+---
+
+## 二、许可证隔离与工程落地原则
+
+1. **禁止 GPL-3.0 与 PolyForm Noncommercial 1.0.0 混编**：
+   - PolyForm Noncommercial 1.0.0 附加了“仅限非商业用途”限制，与 GPL-3.0（禁止附加额外商业使用限制）互不兼容。
+   - 本项目的 **SMOD v2 加载器底座（`mlv2 --target a7c`）** 与 **扩展 `.mod`（如 `MenuTouchFull`）** 遵循 `bionz-x-research` 的 **MIT** 路线。
+   - 阶段 1/2 封装 `zvc_fl4.ko`（MIT 来源）与独立触控浮层 UI 时：
+     - 若仅参考协议与独立自研实现（不拷贝 GPL-3.0 源码），可保持模块独立授权；
+     - 若需直接基于 `a7c-look-picker` 的 UI 代码衍生，则该独立模块需标注 PolyForm Noncommercial 1.0.0 并与任何 GPL-3.0 源码保持严格二进制与源码边界隔离；
+     - 若未来某模块采用 `ZV-E10-Custom-LUT` 当前 HEAD 的 GPL-3.0 代码（如其独立 exFAT 解析器源码），该模块必须独立打包并以 GPL-3.0 发布，不得包含 PolyForm NC 代码。
+2. **保留全部原始声明**：
+   - 在 `mods/` 中引入或封装任何上游预编译件/代码时，必须在同目录 `README.md` / `NOTICE` 中明确标注上游仓库 URL、Commit SHA 与完整许可文本。

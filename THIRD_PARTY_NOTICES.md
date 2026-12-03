@@ -1,0 +1,48 @@
+# 致谢与第三方上游许可声明（Acknowledgements & Third-Party Notices）
+
+本项目得以落地，离不开开源相机逆向与微单插件社区诸多先行者的研究、工具与公开文档。
+以下完整列出本项目参考、研究或按原许可证封装调用的 **全部 7 个上游开源仓库**，致以诚挚感谢，并严格保留其原始版权与许可声明。
+
+---
+
+## 一、上游参考与依赖仓库总表
+
+| 上游仓库 | 参考快照 Commit | 原始许可证 | 本项目致谢与使用范围 |
+| --- | --- | --- | --- |
+| [`ivica00/bionz-x-research`](https://github.com/ivica00/bionz-x-research) | `5fcef14f` | **MIT**（宿主机端 `emulators/qemu-a7c` 等为 **GPL-2.0**） | 感谢其开创性的 SMOD v2 / `mlv2` 模块加载架构、`MenuTouchFull` 思路与 `qemu-a7c` 离线仿真器。本项目在 `src/mlv2/` 与 `src/mods/menu_touch_full/` 中保留完整 MIT 声明，并独立完成了 α7C FW 2.00 PLT `+0x40` 偏移勘误、精简动态链接 `mlv2_guard_compact`、1,500+ 子类弹窗与 `Fn` 精确触控重写。 |
+| [`harrisonzhenghanyu-web/a7c-look-picker`](https://github.com/harrisonzhenghanyu-web/a7c-look-picker) | `343c6199` | **PolyForm Noncommercial 1.0.0**（其 `vendor/zvc_fl4.ko` 与 `vendor/zvc_all_sel1.elf` 按原 `NOTICE` 以 **MIT** 分发） | 感谢其率先在 α7C FW 2.00 真机验证 `zvc_fl4.ko` 实时色彩管线与 `ux::wgtsys` 悬浮层路径。本项目仅按 MIT 许可封装其 `vendor/zvc_fl4.ko` 并自研了独立无 RWX 的 `zvc_ctl.elf` 与全新「Live-View Glass Rail」`LookPicker.mod` UI（未混用任何 GPL-3.0 代码）。 |
+| [`dino2048/ZV-E10-Custom-LUT`](https://github.com/dino2048/ZV-E10-Custom-LUT) | `a30b0180` | **GPL-3.0**（早期 MIT 分支衍生出 `zvc_fl4.ko`） | 感谢其开创性的 `zvc_fl4` 实时 LUT 管线、`FD_*` 协议与 7 项微调 / `/ZVC/` 热导入 / WBI 工程文档思路。本项目未拷贝其当前 HEAD 的 GPL-3.0 源码，仅在阶段 1 中按 MIT 许可调用早期 MIT 分支移植件 `zvc_fl4.ko`，并参考公开文档设计阶段 2 独立路线。 |
+| [`dino2048/zv-e10-toolkit`](https://github.com/dino2048/zv-e10-toolkit) | `c7dc46e6` | **MIT** | 感谢其 Windows 下 Sony USB Service Mode 长度分帧修复（`zve10_senser.py`）与单线程安全会话规范。`release/beta-stage1-ram/vendor_usb/zve10_senser.py` 完整保留其 MIT 许可。 |
+| [`ma1co/Sony-PMCA-RE`](https://github.com/ma1co/Sony-PMCA-RE) | `a82f5baa` | **MIT** | 感谢开源索尼相机 USB 逆向基石项目 `Sony-PMCA-RE`。`release/beta-stage1-ram/vendor_usb/pmca/` 仅封装其纯 Python MIT USB 传输层并完整保留原许可。 |
+| [`nolan2628/ZVE10-Plugin`](https://github.com/nolan2628/ZVE10-Plugin) | `b5ebe44b` | **GPL-3.0** | 感谢其在 Cortex-A5 `softfp` / `GLIBC` ABI 门禁方面的工程经验参考（本项目的 `tools/verify_elf_abi.py` 为零依赖独立重写实现，未拷贝其 GPL-3.0 源码）。 |
+| [`PCIEARIA/A6400-Extra-Menu`](https://github.com/PCIEARIA/A6400-Extra-Menu) | `542bac01` | **PolyForm Noncommercial 1.0.0** | 感谢其在 BIONZ X 原生菜单与纯 RAM 注入领域的早期探索与经验总结。`Required Notice: Copyright 2026 A6400 Extra-Menu contributors.` |
+
+---
+
+## 二、随 Beta 包分发的上游 MIT 组件完整许可声明
+
+以下 MIT 版权与许可声明适用于随本仓库及 `release/beta-stage1-ram/` 一同分发的上游 MIT 组件：
+
+1. **`bionz-x-research` (`mlv2` / SMOD v2 架构参考与衍生)**：`Copyright (c) 2026 ivica00` (MIT License)
+2. **`zvc_fl4.ko`（源自早期 MIT `ZV-E10-Custom-LUT` α7C 移植件）与 `zve10_senser.py` (`zv-e10-toolkit`)**：`Copyright (c) 2026 dino2048` (MIT License)
+3. **`Sony-PMCA-RE` (`pmca/` USB 通信层)**：`Copyright (c) 2015 ma1co` (MIT License)
+
+```text
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

@@ -1,0 +1,628 @@
+#!/usr/bin/env python3
+"""Standalone Fail-Closed Pure-RAM Deployer — Sony ILCE-7C (FW 2.00) Stage 1 Beta.
+
+ZERO external repository dependencies: only requires Python 3.10+, ./vendor_usb/, ./payloads/,
+and `pip install -r requirements.txt` (pyusb, libusb-package, pycryptodomex).
+
+Safety invariants (fail-closed):
+  1. Pure RAM ONLY: writes ONLY into /tmp_bt (verified 1024 KiB RAM tmpfs).
+     ZERO writes to /usr, /system, /tmp (persistent eMMC!), /setting, /etc, or flash.
+  2. Double /version.txt == 39119_05.2021111501 firmware lock before any shell action.
+  3. Exact SHA-256 + byte-length verification on all 7 local payloads (132,236 B = 129.1 KiB <= 256 KiB).
+  4. Single persistent, single-threaded USB Service Mode session.
+  5. Immediate byte-for-byte FileControl READ verification after every WRITE to /tmp_bt.
+  6. Read-only `mlv2_guard check` (zero freeze) verified before `mlv2_guard install`.
+  7. 100% reversible: power off and remove battery for >= 30 seconds to restore pure stock FW 2.00.
+
+Modes:
+  --mode verify-local   Offline SHA-256 + USB dependency self-check (ZERO camera contact)
+  --mode check-only     Read-only camera firmware & environment check (ZERO writes to camera)
+  --mode deploy         Pure-RAM deploy into /tmp_bt (MenuTouchFull v3.2 + LookPicker 18-LUT)
+  --mode status         Read-only dump of /tmp_bt status & logs
+"""
+from __future__ import annotations
+
+import argparse
+import ctypes.util
+import hashlib
+import json
+import os
+import re
+import struct
+import sys
+import time
+import warnings
+from dataclasses import dataclass
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent
+VENDOR_USB_DIR = BASE_DIR / "vendor_usb"
+
+EXPECTED_VERSION_STR = "39119_05.2021111501"
+EXPECTED_VERSION_BYTES = b"39119_05.2021111501"
+EXPECTED_KERNEL_SUBSTR = "3.0.27_nl-rt106"
+
+FILE_CONTROL = 0xFF01
+FILE_CONTROL_READ = 2
+TERMINAL_OUTPUT_LIMIT = 512 * 1024
+MAX_TOTAL_RAM_BYTES = 256 * 1024  # Hard cap well below 1024 KiB /tmp_bt tmpfs
+RAM_DEST_RE = re.compile(r"^/tmp_bt(?:/(?:mlv2|mods))?/[A-Za-z0-9._-]+$")
+
+FORBIDDEN_READONLY_PATTERNS = (
+    re.compile(r"(?:^|[^0-9])>+"),
+    re.compile(r"\b(?:rm|mv|cp|mkdir|touch|tee|dd|mount|umount|insmod|rmmod|modprobe|chmod|chown|sync|kill)\b"),
+    re.compile(r"\bof="),
+    re.compile(r"/dev/mem"),
+    re.compile(r"/dev/stream"),
+    re.compile(r"/dev/nflasha23"),
+)
+
+FORBIDDEN_DEPLOY_PATTERNS = (
+    re.compile(r"/usr(?:/|\b)"),
+    re.compile(r"/system(?:/|\b)"),
+    re.compile(r"/setting(?:/|\b)"),
+    re.compile(r"/etc(?:/|\b)"),
+    re.compile(r"/cert(?:/|\b)"),
+    re.compile(r"/lens(?:/|\b)"),
+    re.compile(r"/log(?:/|\b)"),
+    re.compile(r"/tmp(?:/|\s|$)"),  # /tmp is persistent eMMC nflasha10 on a7C!
+    re.compile(r"/dev/mem"),
+    re.compile(r"/dev/stream"),
+    re.compile(r"nflasha"),
+    re.compile(r"\b(?:mount|umount|remount|dd|rmmod|reboot|poweroff|halt|exit)\b"),
+    re.compile(r"qemu-flush-cpu01"),
+    re.compile(r"ld\.so\.preload"),
+    re.compile(r"zvc-boot"),
+)
+
+
+@dataclass(frozen=True)
+class PayloadSpec:
+    rel_src: str
+    camera_dest: str
+    mode: str
+    expected_bytes: int
+    expected_sha256: str
+
+
+# Locked Stage 1 Beta manifest (total = 132,236 B = 129.1 KiB)
+BETA_PAYLOADS: tuple[PayloadSpec, ...] = (
+    PayloadSpec(
+        rel_src="payloads/01_loader/mlv2_guard_compact.elf",
+        camera_dest="/tmp_bt/mlv2_guard",
+        mode="700",
+        expected_bytes=13412,
+        expected_sha256="f31dd44b4998af4787d807fc737c4656eec2463ab20742797ddf2be9459ca5b5",
+    ),
+    PayloadSpec(
+        rel_src="payloads/01_loader/mlv2.req",
+        camera_dest="/tmp_bt/mlv2.req",
+        mode="644",
+        expected_bytes=1216,
+        expected_sha256="23f74f817ac28849152af504a07794454b62639f2e7d75f72bb54fa6a1a0c9eb",
+    ),
+    PayloadSpec(
+        rel_src="payloads/01_loader/core.bin",
+        camera_dest="/tmp_bt/mlv2/core.bin",
+        mode="644",
+        expected_bytes=10736,
+        expected_sha256="b03e908bbf18b308eefd5c5c47ba4fc6fb58222fa98fcffc993cda5d3dfef841",
+    ),
+    PayloadSpec(
+        rel_src="payloads/02_mods/MenuTouchFull.mod",
+        camera_dest="/tmp_bt/mods/MenuTouchFull.mod",
+        mode="644",
+        expected_bytes=5104,
+        expected_sha256="2737a87ff12e72cd8436384da0f1ed60081822b7fde71b9834fdf29b93c65e2e",
+    ),
+    PayloadSpec(
+        rel_src="payloads/02_mods/LookPicker.mod",
+        camera_dest="/tmp_bt/mods/LookPicker.mod",
+        mode="644",
+        expected_bytes=48048,
+        expected_sha256="bad647015f399d69dd4e10432dd91797e86fcf9361eff74c7298beb71ed964eb",
+    ),
+    PayloadSpec(
+        rel_src="payloads/03_lut_kernel/zvc_fl4.ko",
+        camera_dest="/tmp_bt/zvc_fl4.ko",
+        mode="644",
+        expected_bytes=14252,
+        expected_sha256="cc8bc5de7c0db6a613d11c8b2556f6ad621f3a865814607bc5153db853649963",
+    ),
+    PayloadSpec(
+        rel_src="payloads/03_lut_kernel/zvc_ctl.elf",
+        camera_dest="/tmp_bt/zvc_ctl",
+        mode="700",
+        expected_bytes=39468,
+        expected_sha256="2cbdfe74076db68873080b25b2cbf77988307d5fd372ee1e70e546bb0fc14c54",
+    ),
+)
+
+
+def fnv1a_32(data: bytes) -> int:
+    h = 2166136261
+    for b in data:
+        h = ((h ^ b) * 16777619) & 0xFFFFFFFF
+    return h
+
+
+def validate_ram_dest(dest: str) -> None:
+    if not isinstance(dest, str) or not RAM_DEST_RE.fullmatch(dest):
+        raise ValueError(f"Destination {dest!r} is outside strict /tmp_bt RAM allowlist")
+    if any(seg in ("", ".", "..") for seg in dest.lstrip("/").split("/")):
+        raise ValueError(f"Unsafe path segments in {dest!r}")
+
+
+def validate_readonly_command(cmd: str) -> None:
+    for pat in FORBIDDEN_READONLY_PATTERNS:
+        if pat.search(cmd):
+            raise ValueError(f"Blocked unsafe read-only command ({pat.pattern!r}): {cmd!r}")
+
+
+def validate_ram_command(cmd: str) -> None:
+    for pat in FORBIDDEN_DEPLOY_PATTERNS:
+        if pat.search(cmd):
+            raise ValueError(f"Blocked forbidden deploy command ({pat.pattern!r}): {cmd!r}")
+
+
+def load_and_verify_payloads(base_dir: Path = BASE_DIR) -> list[tuple[PayloadSpec, bytes]]:
+    loaded: list[tuple[PayloadSpec, bytes]] = []
+    total = 0
+    for spec in BETA_PAYLOADS:
+        validate_ram_dest(spec.camera_dest)
+        path = base_dir / spec.rel_src
+        if not path.is_file():
+            raise FileNotFoundError(f"Missing payload file: {path}")
+        data = path.read_bytes()
+        if len(data) != spec.expected_bytes:
+            raise RuntimeError(
+                f"Size mismatch for {spec.rel_src}: got {len(data)}, expected {spec.expected_bytes}"
+            )
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != spec.expected_sha256:
+            raise RuntimeError(
+                f"SHA-256 mismatch for {spec.rel_src}: got {digest}, expected {spec.expected_sha256}"
+            )
+        total += len(data)
+        loaded.append((spec, data))
+    if total > MAX_TOTAL_RAM_BYTES:
+        raise RuntimeError(f"Total payload {total} exceeds hard cap {MAX_TOTAL_RAM_BYTES}")
+    return loaded
+
+
+def configure_libusb(backend_mode: str = "libusb0") -> str:
+    if backend_mode not in ("auto", "libusb0", "libusb1"):
+        raise ValueError(f"Unsupported usb-backend: {backend_mode}")
+
+    libusb0_candidates = [
+        os.environ.get("LIBUSB0_PATH", ""),
+        r"C:\Windows\System32\libusb0.dll",
+        r"C:\Windows\SysWOW64\libusb0.dll",
+    ]
+    libusb0_path = next((c for c in libusb0_candidates if c and Path(c).is_file()), None)
+
+    libusb1_path = os.environ.get("LIBUSB_PATH") or None
+    if libusb1_path and not Path(libusb1_path).is_file():
+        libusb1_path = None
+    if libusb1_path is None and backend_mode in ("libusb1", "auto"):
+        try:
+            import libusb_package
+
+            libusb1_path = libusb_package.find_library("libusb-1.0")
+        except ImportError:
+            pass
+
+    selected = "system-default"
+    chosen_lib0: str | None = None
+    chosen_lib1: str | None = None
+
+    if backend_mode == "libusb0":
+        chosen_lib0 = libusb0_path
+        selected = f"libusb0 ({chosen_lib0})" if chosen_lib0 else "libusb0 (system-search)"
+    elif backend_mode == "libusb1":
+        chosen_lib1 = libusb1_path
+        selected = f"libusb1 ({chosen_lib1})" if chosen_lib1 else "libusb1 (system-search)"
+    else:
+        if libusb0_path:
+            chosen_lib0 = libusb0_path
+            selected = f"auto->libusb0 ({chosen_lib0})"
+        elif libusb1_path:
+            chosen_lib1 = libusb1_path
+            selected = f"auto->libusb1 ({chosen_lib1})"
+
+    if chosen_lib0 or chosen_lib1:
+        original_find = ctypes.util.find_library
+
+        def _find_library(name: str):
+            base = name.removesuffix(".dll")
+            if base in ("usb-0.1", "libusb0", "usb") and chosen_lib0:
+                return chosen_lib0
+            if base in ("usb-1.0", "libusb-1.0", "usb") and chosen_lib1:
+                return chosen_lib1
+            return original_find(name)
+
+        ctypes.util.find_library = _find_library
+
+    return selected
+
+
+def _import_usb_transport():
+    if str(VENDOR_USB_DIR) not in sys.path:
+        sys.path.insert(0, str(VENDOR_USB_DIR))
+    warnings.filterwarnings("ignore", category=SyntaxWarning, module=r"pmca\..*")
+    try:
+        from pmca.commands.usb import senserShellCommand
+        import zve10_senser
+    except ImportError as exc:
+        raise SystemExit(
+            f"[ERROR] Missing runtime dependency: {exc}\n"
+            "Run: pip install -r requirements.txt"
+        ) from exc
+    return senserShellCommand, zve10_senser
+
+
+def read_path_filecontrol(camera, path: str, sink=None):
+    if path in ("nflasha23", "/dev/nflasha23"):
+        raise ValueError(f"Access to excluded device {path!r} is forbidden")
+    name = path.encode("ascii")
+    name += b"\x00" * (4 - len(name) % 4)
+    payload = struct.pack("<HH", FILE_CONTROL_READ, len(name)) + name
+    return camera.dev.sendSenserPacket(FILE_CONTROL, payload, sink)
+
+
+def verify_a7c_firmware_twice(camera) -> bytes:
+    reads: list[bytes] = []
+    for idx in range(2):
+        resp, data = read_path_filecontrol(camera, "/version.txt")
+        if resp not in (0, 1) or data is None:
+            raise RuntimeError(f"FileControl READ /version.txt failed on pass {idx + 1}: status={resp!r}")
+        if len(data) > 21:
+            raise RuntimeError(f"Unexpected /version.txt length {len(data)} > 21 bytes: {data!r}")
+        trimmed = bytes(data).rstrip(b"\r\n\x00")
+        if trimmed != EXPECTED_VERSION_BYTES:
+            raise RuntimeError(
+                f"FIRMWARE LOCK MISMATCH (ABORTED): expected ILCE-7C FW 2.00 "
+                f"({EXPECTED_VERSION_STR}), got {data!r}. DO NOT FORCE INSTALL!"
+            )
+        reads.append(trimmed)
+    if reads[0] != reads[1]:
+        raise RuntimeError(f"/version.txt reads differed: {reads!r}")
+    return reads[0]
+
+
+def _drain_terminal(dev, seconds: float = 0.7) -> bytes:
+    deadline = time.monotonic() + seconds
+    buf = bytearray()
+    while time.monotonic() < deadline:
+        chunk = dev.readTerminal()
+        if chunk:
+            buf.extend(chunk)
+        if len(buf) > TERMINAL_OUTPUT_LIMIT:
+            raise RuntimeError("Unexpected terminal output volume while draining")
+    return bytes(buf)
+
+
+def _exec_framed_shell(dev, tag: str, cmd: str, timeout: float) -> dict:
+    nonce = f"{tag}_{time.monotonic_ns()}"
+    begin_tok = f"__A7C_BEGIN_{nonce}__"
+    done_tok = f"__A7C_DONE_{nonce}__"
+    framed = (
+        f'echo ""; echo "{begin_tok}"; {cmd}; a7c_rc=$?; '
+        f'echo ""; echo "{done_tok}:$a7c_rc"\n'
+    )
+    dev.writeTerminal(framed.encode("ascii"))
+    deadline = time.monotonic() + timeout
+    raw = bytearray()
+    begin_re = re.compile(rb"(?:^|\n)" + re.escape(begin_tok.encode("ascii")) + rb"\r?\n")
+    done_re = re.compile(rb"(?:^|\n)" + re.escape(done_tok.encode("ascii")) + rb":(\d+)\r?(?:\n|$)")
+    while time.monotonic() < deadline:
+        chunk = dev.readTerminal()
+        if chunk:
+            raw.extend(chunk)
+        if len(raw) > TERMINAL_OUTPUT_LIMIT:
+            raise RuntimeError(f"Terminal output limit exceeded for {tag}")
+        m_begin = begin_re.search(bytes(raw))
+        if m_begin:
+            m_end = done_re.search(bytes(raw), m_begin.end())
+            if m_end:
+                body = bytes(raw[m_begin.end() : m_end.start()]).decode("utf-8", errors="replace")
+                return {
+                    "tag": tag,
+                    "cmd": cmd,
+                    "exit_code": int(m_end.group(1)),
+                    "output": body.replace("\r\n", "\n"),
+                }
+    raise TimeoutError(f"Timed out waiting for shell frame: {tag}")
+
+
+def exec_readonly_shell(dev, tag: str, cmd: str, timeout: float = 30.0) -> dict:
+    validate_readonly_command(cmd)
+    return _exec_framed_shell(dev, tag, cmd, timeout)
+
+
+def exec_ram_shell(dev, tag: str, cmd: str, timeout: float = 60.0) -> dict:
+    validate_ram_command(cmd)
+    return _exec_framed_shell(dev, tag, cmd, timeout)
+
+
+def validate_camera_preflight(preflight: dict[str, dict]) -> dict:
+    kver = preflight["proc_version"]["output"]
+    if EXPECTED_KERNEL_SUBSTR not in kver:
+        raise RuntimeError(f"Kernel mismatch: expected {EXPECTED_KERNEL_SUBSTR!r}, got {kver!r}")
+
+    mounts = preflight["proc_mounts"]["output"]
+    if not re.search(r"\s/tmp_bt\s+tmpfs\s+rw[, ]", mounts):
+        raise RuntimeError(f"/tmp_bt is NOT mounted as rw tmpfs! mounts:\n{mounts}")
+
+    preload = preflight["preload_check"]["output"]
+    if "No such file or directory" not in preload:
+        raise RuntimeError(f"Unexpected persistent hook present before pure-RAM deploy:\n{preload}")
+
+    pids = [p for p in preflight["im_pid"]["output"].split() if p.isdigit()]
+    if len(pids) != 1:
+        raise RuntimeError(f"Expected exactly 1 im.elf PID, got: {preflight['im_pid']['output']!r}")
+    im_pid = pids[0]
+
+    im_maps = preflight["im_maps"]["output"]
+    for lib in ("/usr/lib/viewUnified2.so", "/usr/lib/libObj.so", "/usr/lib/libtestcmd.so"):
+        if lib not in im_maps:
+            raise RuntimeError(f"Missing {lib} in /proc/{im_pid}/maps")
+
+    return {"im_pid": im_pid}
+
+
+def upload_and_verify_ram_file(camera, dest: str, data: bytes) -> dict:
+    validate_ram_dest(dest)
+    camera.writeFile(dest, data)
+    resp, readback = read_path_filecontrol(camera, dest)
+    if resp not in (0, 1) or readback is None:
+        raise RuntimeError(f"FileControl READ verify failed for {dest}: status={resp!r}")
+    rb = bytes(readback)
+    if rb != data:
+        raise RuntimeError(
+            f"Readback mismatch for {dest}: sent {len(data)} B ({hashlib.sha256(data).hexdigest()[:16]}), "
+            f"got {len(rb)} B ({hashlib.sha256(rb).hexdigest()[:16]})"
+        )
+    return {
+        "dest": dest,
+        "bytes": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "fnv1a_32": f"{fnv1a_32(data):08x}",
+        "readback_ok": True,
+    }
+
+
+def _collect_live_preflight(dev) -> dict[str, dict]:
+    out = {
+        "proc_version": exec_readonly_shell(dev, "proc_version", "busybox cat /proc/version"),
+        "proc_mounts": exec_readonly_shell(dev, "proc_mounts", "busybox cat /proc/mounts"),
+        "preload_check": exec_readonly_shell(
+            dev, "preload_check", "ls -la /etc/ld.so.preload /setting/zvc 2>&1"
+        ),
+        "im_pid": exec_readonly_shell(dev, "im_pid", "pidof im.elf"),
+        "tmp_bt_before": exec_readonly_shell(dev, "tmp_bt_before", "ls -la /tmp_bt 2>&1"),
+        "modules_before": exec_readonly_shell(dev, "modules_before", "busybox cat /proc/modules"),
+    }
+    pids = [p for p in out["im_pid"]["output"].split() if p.isdigit()]
+    if len(pids) == 1:
+        out["im_maps"] = exec_readonly_shell(dev, "im_maps", f"busybox cat /proc/{pids[0]}/maps")
+    else:
+        out["im_maps"] = {"tag": "im_maps", "cmd": "", "exit_code": 1, "output": ""}
+    return out
+
+
+def run_session(mode: str, usb_backend: str, out_log: Path | None) -> int:
+    payloads = load_and_verify_payloads()
+    total_bytes = sum(len(d) for _, d in payloads)
+    print(
+        f"[a7c-beta] Local manifest PASS: {len(payloads)} payloads verified, "
+        f"{total_bytes} B ({total_bytes / 1024:.1f} KiB) <= 256 KiB",
+        flush=True,
+    )
+
+    senserShellCommand, zve10_senser = _import_usb_transport()
+    backend_info = configure_libusb(usb_backend)
+    print(f"[a7c-beta] Mode={mode} USB backend={backend_info}", flush=True)
+
+    if mode == "verify-local":
+        print("[PASS] Offline payload SHA-256 + Python USB transport check succeeded (no camera touched).", flush=True)
+        return 0
+
+    record: dict = {
+        "mode": mode,
+        "usb_backend": backend_info,
+        "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "total_bytes": total_bytes,
+    }
+    session_entered = False
+
+    def _on_camera(camera):
+        nonlocal session_entered
+        session_entered = True
+        try:
+            camera.dev.driver.backend.dev.default_timeout = 90000
+        except AttributeError:
+            pass
+
+        ver = verify_a7c_firmware_twice(camera)
+        record["version_txt"] = ver.decode("ascii")
+        print(f"[a7c-beta] /version.txt verified twice == {record['version_txt']}", flush=True)
+
+        enabled = False
+        try:
+            camera.setTerminalEnable(True)
+            enabled = True
+            time.sleep(0.8)
+            _drain_terminal(camera.dev, 0.7)
+
+            pre = _collect_live_preflight(camera.dev)
+            record["preflight"] = pre
+            info = validate_camera_preflight(pre)
+            im_pid = info["im_pid"]
+            record["im_pid_before"] = im_pid
+            print(f"[a7c-beta] Preflight PASS: kernel=3.0.27_nl-rt106, /tmp_bt=tmpfs, im.elf PID={im_pid}", flush=True)
+
+            if mode == "check-only":
+                return
+
+            if mode == "status":
+                record["status"] = {
+                    "im_pid": exec_readonly_shell(camera.dev, "im_pid", "pidof im.elf"),
+                    "modules": exec_readonly_shell(camera.dev, "modules", "busybox cat /proc/modules"),
+                    "tmp_bt": exec_readonly_shell(
+                        camera.dev, "tmp_bt", "ls -la /tmp_bt /tmp_bt/mlv2 /tmp_bt/mods 2>&1"
+                    ),
+                    "mod_loader_log": exec_readonly_shell(
+                        camera.dev, "mod_loader_log", "busybox cat /tmp_bt/mods/mod_loader.log 2>&1"
+                    ),
+                    "look_picker_log": exec_readonly_shell(
+                        camera.dev, "look_picker_log", "busybox cat /tmp_bt/mods/look_picker.log 2>&1"
+                    ),
+                    "zvc_stat": exec_readonly_shell(camera.dev, "zvc_stat", "/tmp_bt/zvc_ctl stat 2>&1"),
+                }
+                return
+
+            print("[a7c-beta] Creating /tmp_bt/mlv2 and /tmp_bt/mods...", flush=True)
+            mk = exec_ram_shell(camera.dev, "mkdir", "busybox mkdir -p /tmp_bt/mlv2 /tmp_bt/mods")
+            record["mkdir"] = mk
+            if mk["exit_code"] != 0:
+                raise RuntimeError(f"mkdir failed: {mk}")
+
+            uploads = []
+            for spec, data in payloads:
+                print(f"[a7c-beta] Uploading {spec.camera_dest} ({len(data)} B) + readback verify...", flush=True)
+                uploads.append(upload_and_verify_ram_file(camera, spec.camera_dest, data))
+            record["uploads"] = uploads
+
+            ch = exec_ram_shell(camera.dev, "chmod", "busybox chmod 700 /tmp_bt/mlv2_guard /tmp_bt/zvc_ctl")
+            record["chmod"] = ch
+            if ch["exit_code"] != 0:
+                raise RuntimeError(f"chmod failed: {ch}")
+
+            fnv_core = exec_ram_shell(camera.dev, "fnv_core", "/tmp_bt/mlv2_guard fnv /tmp_bt/mlv2/core.bin")
+            fnv_lp = exec_ram_shell(camera.dev, "fnv_lp", "/tmp_bt/mlv2_guard fnv /tmp_bt/mods/LookPicker.mod")
+            record["fnv_smoke"] = {"core": fnv_core, "look_picker": fnv_lp}
+            exp_core_fnv = f"FNV size=10736 fnv={fnv1a_32(payloads[2][1]):08x}"
+            exp_lp_fnv = f"FNV size=48048 fnv={fnv1a_32(payloads[4][1]):08x}"
+            if fnv_core["exit_code"] != 0 or exp_core_fnv not in fnv_core["output"]:
+                raise RuntimeError(f"mlv2_guard fnv core smoke failed: {fnv_core}")
+            if fnv_lp["exit_code"] != 0 or exp_lp_fnv not in fnv_lp["output"]:
+                raise RuntimeError(f"mlv2_guard fnv LookPicker smoke failed: {fnv_lp}")
+            print("[a7c-beta] mlv2_guard dynamic link + on-camera FNV smoke PASS", flush=True)
+
+            ins_zvc = exec_ram_shell(
+                camera.dev,
+                "insmod_zvc",
+                "(grep -q '^zvc_fl4 ' /proc/modules || insmod /tmp_bt/zvc_fl4.ko) 2>&1; "
+                "ins_rc=$?; echo INSMOD_RC=$ins_rc; grep '^zvc_fl4 ' /proc/modules || true",
+            )
+            record["insmod_zvc"] = ins_zvc
+            if "INSMOD_RC=0" not in ins_zvc["output"] or "zvc_fl4" not in ins_zvc["output"]:
+                raise RuntimeError(f"insmod zvc_fl4.ko failed: {ins_zvc}")
+            print("[a7c-beta] zvc_fl4.ko loaded in RAM", flush=True)
+
+            zvc_load = exec_ram_shell(
+                camera.dev,
+                "zvc_load",
+                "/tmp_bt/zvc_ctl load && /tmp_bt/zvc_ctl stat && dmesg | grep zvc_fl4 || true",
+            )
+            record["zvc_load"] = zvc_load
+            if "ZVC_LOAD_OK count=18 apply0_rc=0" not in zvc_load["output"]:
+                raise RuntimeError(f"zvc_ctl load failed: {zvc_load}")
+            print("[a7c-beta] zvc_ctl loaded 18-slot LUT catalog (currently Stock slot 0)", flush=True)
+
+            chk = exec_ram_shell(camera.dev, "guard_check", "/tmp_bt/mlv2_guard check /tmp_bt/mlv2.req")
+            record["guard_check"] = chk
+            print("[a7c-beta] mlv2_guard check:\n" + chk["output"].strip(), flush=True)
+            if chk["exit_code"] != 0 or "MLV2_RESULT=0" not in chk["output"]:
+                raise RuntimeError(f"mlv2_guard check failed (aborting before install): {chk}")
+            is_stock = "STATE hooks=stock v1_build=-1 shim=zero" in chk["output"]
+            is_v2 = "STATE hooks=v2 v1_build=-1 shim=shim" in chk["output"]
+            if not (is_stock or is_v2):
+                raise RuntimeError(f"Unexpected im.elf hook/cave state (fail-closed): {chk['output']}")
+
+            if is_v2:
+                print("[a7c-beta] mlv2 v2 hooks already installed; skipping install.", flush=True)
+                record["guard_install"] = {"skipped": True, "reason": "already_v2"}
+            else:
+                time.sleep(1.0)
+                print("[a7c-beta] Running mlv2_guard install (redirected to /tmp_bt/mlv2_install.log)...", flush=True)
+                inst = exec_ram_shell(
+                    camera.dev,
+                    "guard_install",
+                    "/tmp_bt/mlv2_guard install /tmp_bt/mlv2.req > /tmp_bt/mlv2_install.log 2>&1; "
+                    "inst_rc=$?; busybox cat /tmp_bt/mlv2_install.log; echo INSTALL_RC=$inst_rc",
+                    timeout=90.0,
+                )
+                record["guard_install"] = inst
+                print("[a7c-beta] mlv2_guard install:\n" + inst["output"].strip(), flush=True)
+                if "INSTALL_RC=0" not in inst["output"] or "MLV2_RESULT=0" not in inst["output"]:
+                    raise RuntimeError(f"mlv2_guard install failed: {inst}")
+
+            post_pid = exec_readonly_shell(camera.dev, "im_pid_after", "pidof im.elf")
+            record["im_pid_after"] = post_pid
+            after_pids = [p for p in post_pid["output"].split() if p.isdigit()]
+            if after_pids != [im_pid]:
+                raise RuntimeError(f"im.elf PID changed during deploy! before={im_pid}, after={after_pids}")
+            print(f"[a7c-beta] Post-deploy health PASS: im.elf PID={im_pid} alive & unchanged!", flush=True)
+        finally:
+            if enabled:
+                try:
+                    camera.setTerminalEnable(False)
+                except Exception:
+                    pass
+
+    if os.name == "nt":
+        zve10_senser.install("length")
+    senserShellCommand(driverName="libusb", complete=_on_camera)
+
+    if out_log is not None:
+        out_log.parent.mkdir(parents=True, exist_ok=True)
+        out_log.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    if not session_entered:
+        print(
+            "[ACTION_NEEDED] No Sony camera found in Mass Storage (054C:0D29) or Service Mode (054C:0336).\n"
+            "On Windows, ensure Zadig bound libusb-win32 on BOTH 054C:0D29 and 054C:0336, and connect "
+            "a powered-on ILCE-7C (FW 2.00) in USB Mass Storage mode.",
+            file=sys.stderr,
+        )
+        return 2
+
+    print(f"[PASS] Stage 1 Beta {mode} complete.", flush=True)
+    if out_log is not None:
+        print(f"[a7c-beta] Audit log saved to: {out_log}", flush=True)
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(
+        description="Sony ILCE-7C (FW 2.00) Stage 1 Beta Standalone Pure-RAM (/tmp_bt) Deployer"
+    )
+    ap.add_argument(
+        "--mode",
+        choices=("verify-local", "check-only", "deploy", "status"),
+        default="verify-local",
+        help="verify-local (offline), check-only (read-only camera check), deploy (pure RAM /tmp_bt), status",
+    )
+    ap.add_argument(
+        "--usb-backend",
+        choices=("libusb0", "libusb1", "auto"),
+        default="libusb0" if os.name == "nt" else "auto",
+        help="USB backend (default: libusb0 on Windows, auto on Linux/macOS)",
+    )
+    ap.add_argument("--log", default="", help="Optional path to save JSON audit log")
+    args = ap.parse_args(argv)
+
+    log_path: Path | None = None
+    if args.mode != "verify-local":
+        log_path = (
+            Path(args.log)
+            if args.log
+            else (BASE_DIR / "beta_logs" / f"a7c-beta-{args.mode}-{time.strftime('%Y%m%d-%H%M%S')}.json")
+        )
+    return run_session(args.mode, args.usb_backend, log_path)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
