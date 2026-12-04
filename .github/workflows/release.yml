@@ -58,10 +58,6 @@ jobs:
         run: |
           set -euo pipefail
           ZIP_NAME="a7c-open-plugin-${RELEASE_TAG}-ram.zip"
-          PRE_FLAG=""
-          if [[ "${RELEASE_TAG}" == *"-beta"* || "${RELEASE_TAG}" == *"-rc"* ]]; then
-            PRE_FLAG="--prerelease"
-          fi
 
           python3 - <<'PY'
           import os, textwrap
@@ -106,11 +102,14 @@ jobs:
           if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
             gh release upload "${RELEASE_TAG}" "dist/${ZIP_NAME}" "dist/SHA256SUMS.txt" --clobber
             gh release edit "${RELEASE_TAG}" \
+              --draft=false \
+              --prerelease=false \
+              --latest \
               --title "Sony α7C FW 2.00 Pure-RAM ${RELEASE_TAG} (全中文 LUT / 6轴微调 / SD热导入)" \
               --notes-file dist/RELEASE_NOTES.md
           else
             gh release create "${RELEASE_TAG}" "dist/${ZIP_NAME}" "dist/SHA256SUMS.txt" \
-              ${PRE_FLAG} \
+              --latest \
               --title "Sony α7C FW 2.00 Pure-RAM ${RELEASE_TAG} (全中文 LUT / 6轴微调 / SD热导入)" \
               --notes-file dist/RELEASE_NOTES.md
           fi
