@@ -13,7 +13,8 @@ It encapsulates the MIT-licensed kernel hook module zvc_fl4.ko and the
    (vendor/zvc_fl4.ko and vendor/zvc_all_sel1.elf redistributed per
     a7c-look-picker/NOTICE under the MIT License.)
 
-2. bionz-x-research (SMOD v2 ABI, RLC1 relocation, EventManager hook pattern):
+2. bionz-x-research (SMOD v2 ABI, RLC1 relocation, EventManager hook pattern,
+   read-only FAT32/exFAT SD reader card_read.c reference):
    Copyright (c) 2026 ivica00
    https://github.com/ivica00/bionz-x-research
 

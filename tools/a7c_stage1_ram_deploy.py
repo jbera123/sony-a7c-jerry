@@ -107,8 +107,8 @@ STAGE1_ARTIFACTS: tuple[ArtifactSpec, ...] = (
         rel_src=".lab/builds/look-a7c/LookPicker.mod",
         camera_dest="/tmp_bt/mods/LookPicker.mod",
         mode="644",
-        expected_bytes=48048,
-        expected_sha256="bad647015f399d69dd4e10432dd91797e86fcf9361eff74c7298beb71ed964eb",
+        expected_bytes=63012,
+        expected_sha256="138f321b515e94fabe11bc4a4ee379c66fbdaf1cf119f999aebb8e88dfaa3d6a",
     ),
     ArtifactSpec(
         rel_src="refs/a7c-look-picker/vendor/zvc_fl4.ko",
@@ -372,8 +372,8 @@ def run_session(mode: str, usb_backend: str, out_log: Path) -> int:
             fnv_core = exec_ram_shell(camera.dev, "fnv_core", "/tmp_bt/mlv2_guard fnv /tmp_bt/mlv2/core.bin")
             fnv_lp = exec_ram_shell(camera.dev, "fnv_lp", "/tmp_bt/mlv2_guard fnv /tmp_bt/mods/LookPicker.mod")
             record["fnv_smoke"] = {"core": fnv_core, "look_picker": fnv_lp}
-            exp_core_fnv = f"FNV size=10736 fnv={fnv1a_32(artifacts[2][1]):08x}"
-            exp_lp_fnv = f"FNV size=48048 fnv={fnv1a_32(artifacts[4][1]):08x}"
+            exp_core_fnv = f"FNV size={len(artifacts[2][1])} fnv={fnv1a_32(artifacts[2][1]):08x}"
+            exp_lp_fnv = f"FNV size={len(artifacts[4][1])} fnv={fnv1a_32(artifacts[4][1]):08x}"
             if fnv_core["exit_code"] != 0 or exp_core_fnv not in fnv_core["output"]:
                 raise RuntimeError(f"mlv2_guard fnv core smoke failed: {fnv_core}")
             if fnv_lp["exit_code"] != 0 or exp_lp_fnv not in fnv_lp["output"]:

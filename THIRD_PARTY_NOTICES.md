@@ -46,3 +46,13 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+---
+
+## 三、本仓库原创成果的署名、非商业与社区 `.cube` LUT 引用规范
+
+1. **本仓库原创产出（[`LICENSE`](LICENSE) + [`NOTICE`](NOTICE)）**：
+   - 本仓库汇总发布页面、文档、工具、UI 设计及编译分发包采用 **PolyForm Noncommercial License 1.0.0**，**严禁任何商业用途**。
+   - 任何引用、移植、二次开发或分发，均必须在显眼位置注明来源 **[https://github.com/waisiwei17/sony-a7c-open-plugin](https://github.com/waisiwei17/sony-a7c-open-plugin)** 并保留 `Required Notice:` 声明。
+2. **第三方开源 `.cube` 3D LUT 素材说明**：
+   - 用户如自行使用 `tools/a7c_pack_lut_bundle.py` 将社区开源 `.cube` LUT（例如采用 MIT 或 CC-BY-4.0 许可的公开胶片/电影模拟 LUT）打包进 SD 卡 `/ZVC/*.bin` 分享给他人进行非商业测试，请务必遵循原 `.cube` 作者的许可证要求，在旁附带 `CREDITS.txt` 注明原 LUT 仓库、作者姓名与许可证类型，切勿将他人的开源 LUT 当作自有商业素材售卖。

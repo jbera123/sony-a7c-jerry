@@ -8,7 +8,7 @@ Safety invariants (fail-closed):
   1. Pure RAM ONLY: writes ONLY into /tmp_bt (verified 1024 KiB RAM tmpfs).
      ZERO writes to /usr, /system, /tmp (persistent eMMC!), /setting, /etc, or flash.
   2. Double /version.txt == 39119_05.2021111501 firmware lock before any shell action.
-  3. Exact SHA-256 + byte-length verification on all 7 local payloads (132,236 B = 129.1 KiB <= 256 KiB).
+  3. Exact SHA-256 + byte-length verification on all 7 local payloads (147,200 B = 143.8 KiB <= 256 KiB).
   4. Single persistent, single-threaded USB Service Mode session.
   5. Immediate byte-for-byte FileControl READ verification after every WRITE to /tmp_bt.
   6. Read-only `mlv2_guard check` (zero freeze) verified before `mlv2_guard install`.
@@ -17,7 +17,7 @@ Safety invariants (fail-closed):
 Modes:
   --mode verify-local   Offline SHA-256 + USB dependency self-check (ZERO camera contact)
   --mode check-only     Read-only camera firmware & environment check (ZERO writes to camera)
-  --mode deploy         Pure-RAM deploy into /tmp_bt (MenuTouchFull v3.2 + LookPicker 18-LUT)
+  --mode deploy         Pure-RAM deploy into /tmp_bt (MenuTouchFull v3.2 + LookPicker v2.2.2 Chinese UI / 6-axis tuning / SD /ZVC/ LUT hot-import)
   --mode status         Read-only dump of /tmp_bt status & logs
 """
 from __future__ import annotations
@@ -85,7 +85,7 @@ class PayloadSpec:
     expected_sha256: str
 
 
-# Locked Stage 1 Beta manifest (total = 132,236 B = 129.1 KiB)
+# Locked Stage 1 Beta manifest (total = 147,200 B = 143.8 KiB)
 BETA_PAYLOADS: tuple[PayloadSpec, ...] = (
     PayloadSpec(
         rel_src="payloads/01_loader/mlv2_guard_compact.elf",
@@ -119,8 +119,8 @@ BETA_PAYLOADS: tuple[PayloadSpec, ...] = (
         rel_src="payloads/02_mods/LookPicker.mod",
         camera_dest="/tmp_bt/mods/LookPicker.mod",
         mode="644",
-        expected_bytes=48048,
-        expected_sha256="bad647015f399d69dd4e10432dd91797e86fcf9361eff74c7298beb71ed964eb",
+        expected_bytes=63012,
+        expected_sha256="138f321b515e94fabe11bc4a4ee379c66fbdaf1cf119f999aebb8e88dfaa3d6a",
     ),
     PayloadSpec(
         rel_src="payloads/03_lut_kernel/zvc_fl4.ko",
@@ -503,7 +503,7 @@ def run_session(mode: str, usb_backend: str, out_log: Path | None) -> int:
             fnv_lp = exec_ram_shell(camera.dev, "fnv_lp", "/tmp_bt/mlv2_guard fnv /tmp_bt/mods/LookPicker.mod")
             record["fnv_smoke"] = {"core": fnv_core, "look_picker": fnv_lp}
             exp_core_fnv = f"FNV size=10736 fnv={fnv1a_32(payloads[2][1]):08x}"
-            exp_lp_fnv = f"FNV size=48048 fnv={fnv1a_32(payloads[4][1]):08x}"
+            exp_lp_fnv = f"FNV size={len(payloads[4][1])} fnv={fnv1a_32(payloads[4][1]):08x}"
             if fnv_core["exit_code"] != 0 or exp_core_fnv not in fnv_core["output"]:
                 raise RuntimeError(f"mlv2_guard fnv core smoke failed: {fnv_core}")
             if fnv_lp["exit_code"] != 0 or exp_lp_fnv not in fnv_lp["output"]:

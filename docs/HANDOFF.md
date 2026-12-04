@@ -1,6 +1,6 @@
 # 项目交接文档 — Sony α7C (ILCE-7C FW 2.00) 开源插件工程
 
-> **更新日期**：2026-12-03  
+> **更新日期**：2026-12-04  
 > **强制先读**：接手任何开发前，必须依次阅读根目录 [`AGENTS.md`](../AGENTS.md)（六条生死安全红线）与 [`docs/AGENT_GUIDE.md`](AGENT_GUIDE.md)（架构地图、实证细节与踩坑手册），严禁越线操作。  
 > **隐私声明**：本文档严禁写入任何机身序列号或 `/setting`、`/cert` 私人数据。
 
@@ -12,9 +12,10 @@
 | --- | --- | --- | --- |
 | **阶段 0** | 环境、全量只读备份、二进制提取、`qemu-a7c` 离线跑通 | **100% ✅** | 0.1～0.4 全部验收通过（含 `MENU` 翻页关闭、黄金快照与 ABI 冒烟） |
 | **阶段 1（MVP Beta）** | 纯 RAM `mlv2 --target a7c` + `MenuTouchFull` v3.2 + 18 档实时 LUT (`LookPicker` + `zvc_fl4.ko`) | **100% ✅** | **全部离线、QEMU 与 4 轮真机纯 RAM 验收通过（零固件写入、拔电池 30s 100% 还原原厂态）**；已打包独立分发目录 [`release/beta-stage1-ram/`](../release/beta-stage1-ram/) |
-| **阶段 2（完整体）** | 7 项 LUT 实时微调 + `/ZVC/` 只读热导入（1–18 款拼包）+ 机身引导壳 & SD `/mods/` 热更新 + WBI | **0%** | 阶段 1 Beta 封板后启动 |
+| **阶段 2.1 & 2.2（实时调参 + SD 卡 LUT 热导入）** | `LookPicker.mod` v2.2.2 全中文 UI + 6 轴纯内存实时微调 + SD 卡 `/ZVC/*.bin` 只读热导入（`libInfraFsys.so` 桥接 + 8.3 回退） | **100% ✅** | **离线 ABI、Unicorn 34/34、QEMU 与真机纯 RAM 实测全部验收通过**（2026-12-04 真机已成功导入 `cinema_09.bin` / `film_12.bin` 且 6 轴微调生效；已同步至 `release/beta-stage1-ram/`） |
+| **阶段 2.3（极简引导壳 + SD 热更新）** | 机身 19.25 KiB 引导壳（`a7c_preload.so` + `a7c_bootd.elf`）+ SD `/mods/` 热更新 + `boot.guard` / `A7C_OFF` / WBI | **100%（QEMU 终验 ✅，待真机实测）** | v2.3.4 已通过 `qemu-a7c` Case A/B/C/D 全绿终验；后续已为 `a7c_sd_fs.h` 补入 `SD_O_LARGEFILE`（34/34 单元测试通过），真机上持久引导壳前需先复核 QEMU 并经人工双确认 |
 | **阶段 3（扩展 `.mod`）** | `SilentShutterUnlock`、11-bit LCD 校色、构图遮罩、实验性 `FocusBracket` / `60 fps` | **0%** | 尚未开始 |
-| **总工程估算进度** | — | **~65%** | **阶段 0 & 阶段 1 Beta 均已真机实测收官，全程严格保持零固件/零持久分区写入** |
+| **总工程估算进度** | — | **~94%** | **阶段 0、1、2.1、2.2 真机全部跑通；阶段 2.3 QEMU 全通待真机门禁** |
 
 ---
 
@@ -99,6 +100,45 @@
     - 实机最终确认：子类居中弹窗（`影像尺寸`/`纵横比`/`高ISO降噪`等）整行直选生效、`动态影像1` 无误跳/无串台、`Fn` 12 宫格精准流畅、`Look Picker` 18 档 LUT 玻璃侧栏正常。
     - 独立 Beta 测试分发包已整理至 [`release/beta-stage1-ram/`](../release/beta-stage1-ram/)，配套面向普通 AI Agent 的零全仓克隆部署手册 [`DEPLOY_FOR_AGENT.md`](../DEPLOY_FOR_AGENT.md)。
 
+### 7. 阶段 2.1 `LookPicker.mod` v2.1：6 轴纯内存硬件实时微调 + 分槽位独立记忆（已通过离线、Unicorn 与 `qemu-a7c` 验收）
+- **内核 `zvc_fl4.ko` 反汇编实证结论**（MIT `refs/a7c-look-picker/vendor/zvc_fl4.ko` `zvc_unpack_adjust @ 0x90`、`zvc_adjust_valid @ 0x00`、`publish @ 0x11c`）：
+  - `FD_APPLY (0x7E5D)` 的 `r1` 打包字原生支持 **6 项纯 RAM ISP 硬件参数**（零 `/setting/Backup.bin` 写入）：
+    - `[4:0]` `Contrast`（`-9..+9`，编码 `0..18`）；`[9:5]` `Saturation`（`-9..+9`，编码 `0..18`）；`[14:10]` `Highlight`（`-9..+9`，编码 `0..18`）；`[19:15]` `Shadow`（`-9..+9`，编码 `0..18`）；`[23:20]` `Fade`（`0..9`）；`[27:24]` `Strength`（`1..10` 对应 `10%..100%`）；`[31:28]` 必须为 `0`。
+  - **关键边界修复**：`publish()` 在 `slot == 0` 时若 `r1` 非中性仍会把 `contrast/highlight/shadow/fade` 叠加到 `STOCK_GAMMA`；因此 `zvc_apply_slot()` 在 `target == 0`（`Stock` 或 `A/B Orig` 对比）时强制传入 `ZVC_NEUTRAL_WORD (0x0a04a529u)`。
+  - **锐度（Sharpness）处理**：`zvc_fl4.ko` 内核协议不含锐度通道；α7C FW 2.00 原生锐度位于 `viewUnified2.so` `ViewCreativeStyle`（`0x484ff4`，会调用 `Backup` 持久化写入 `/setting/Backup.bin`）。遵循 `AGENTS.md` 红线 5，阶段 2.1/2.2 严格保持 100% 纯 RAM（仅使用 `zvc_fl4.ko` 6 轴硬件参数），不触碰原厂 `Backup.bin`。
+- **`qemu-a7c` 活体仿真验收**：无扰冷启动至 `VPH t=142144ms`、纯 `/tmp_bt` 注入、`Mods` 第 7 页签启动、`Looks`/`Tune` 6 轴交互、分槽位记忆、`Mods` 状态回显、1-click 重开与清理均已通过测试 Agent 实机仿真验收（`ZERO_EXCEPTIONS`、`QEMU_CLEAN`）。
+
+### 8. 阶段 2.2 + 全中文 UI 与真机实景 SD 热导入攻关（`LookPicker.mod` v2.2.2 + `zvc_sd.h` + `tools/a7c_pack_lut_bundle.py`，真机实测全通 ✅）
+- **全中文 UI 与字体切换（[`src/mods/look_picker/look_picker.c`](../src/mods/look_picker/look_picker.c)）**：
+  - 主字体切换为 Sony 原厂 CJK+Latin 字体 `0x02076000u`（回退 `0x02066005u`），全面中文化 UI 导航/按钮/提示及 6 项硬件微调名称（`对比度`、`高光`、`阴影`、`褪色`、`饱和度`、`强度`）；保留 `Sony ST`/`PT`/`NT`/`FL`/`FL2`/`FL3`/`IN`/`SH` 原厂缩写，中文化富士/理光等风格名（如 `经典正片 CC`、`鲜艳 Velvia`、`理光正片`、`理光负片`）。
+  - 扩宽标题徽章栏（`w=162`）与右侧小标签（`w=44`）修复阶段 2.1 长标题截断问题，并新增按 UTF-8 码点边界安全截断的 `utf8_copy_bounded()` 确保 `FSL1` `status_text[16]` 不出现半个汉字乱码。
+- **SD 卡 `/ZVC/` 三层只读热导入 + 物理按键闭环（[`src/mods/look_picker/zvc_sd.h`](../src/mods/look_picker/zvc_sd.h)，MIT Clean-Room）**：
+  - 统一 3 标签顶栏（`[滤镜]` / `[微调]` / `[导入]`）；补齐物理按键闭环：`[滤镜]`（`sel > 0`）-> `OK` -> `[微调]` -> `OK` -> `[导入]`（且 `sel == 0` 按 `OK` 直达 `[导入]`），`[导入]` 页内支持 `UP/DOWN/拨轮` 选包、`OK` 载入、`RIGHT` 重扫、`LEFT`/`MENU` 返回 `[滤镜]`，未找到包时在底部显示 `无包 XXXXXXXX` 8 位诊断码。
+  - **真机实测攻克三大底层障碍**：
+    1. **大容量 SD 卡 `O_LARGEFILE (0x20000)` 修复 + `/dev/mmca` (`250:10`) 兜底**：修复 32 位 Linux 3.0.27 在 >2 GiB SD 卡（如 28.8 GiB `mmca10p1`）上裸设备读取失败问题；
+    2. **Tier-2 `libInfraFsys.so` 运行时三重强校验桥接**：解决实景取景下原厂 `mmc_drv` 独占块设备导致裸 `/dev/mmca1` 返回 `-EIO`（`diag_code 00021005`）的问题——在运行时核对 `nflasha15:/usr/lib/libInfraFsys.so` 文件长度 `427,984 B`、前 4 KiB `FNV32 = 0x01e02c42`、`/proc/self/maps` `r-xp` 基址与 6 个核心函数 8 字节指令序（`Fsys_GetMountDrives` / `Fsys_FindFirst` / `Fsys_FindNext` / `Fsys_Open` / `Fsys_Read` / `Fsys_Close`），全部命中后原生只读遍历 `A:/ZVC/*`；
+    3. **FAT 8.3 短别名回退**：Sony `PrFILE` `Fsys_Open` 严格拒收超 8.3 长文件名（`0x80000041`），枚举时同步记录 DTA `+0x4a2` 处的 8.3 短别名（如 `CINEMA~1.BIN`），`Fsys_Open` 遇到错误即自动回退短名读取。
+  - 通过 `ZVLOOK01` 文件头、逐条记录与整包 `CRC32` 双重校验后，执行 `zvc_fl4.ko` 4 步热切换协议（`0x102` -> `0x200+N` -> `N x FD_LOAD` -> `0x240` -> `0x260`，失败执行 `0x261` 回滚原目录），支持 1–18 款 LUT 随时热切或一键还原「`00 内置 18款默认包`」。
+- **PC 端拼包与 `.cube` 转换 CLI（[`tools/a7c_pack_lut_bundle.py`](../tools/a7c_pack_lut_bundle.py) + [`tests/test_pack_lut_bundle.py`](../tests/test_pack_lut_bundle.py)）**：
+  - 支持 `inspect`、`pack`（从已有 `.bin` / `.zvelook` / `.cube` 抽取 1–18 款重命名混编为自定义中文包）、`convert-cube`（使用 `zvc_fl4.ko` `STOCK_GAMMA96` 将标准 3D `.cube` 转为 2116 B `ZVLOOK01` 单款与包文件）；独立分发版同步内置在 [`release/beta-stage1-ram/a7c_pack_lut_bundle.py`](../release/beta-stage1-ram/a7c_pack_lut_bundle.py)。
+- **构建、ABI、Unicorn 与真机实测终验**：
+  - [`src/mods/look_picker/build_a7c.sh`](../src/mods/look_picker/build_a7c.sh) 生成 [`LookPicker.mod`](../.lab/builds/look-a7c/LookPicker.mod) v2.2.2 **`63,012 B`**（SHA-256 `138f321b515e94fabe11bc4a4ee379c66fbdaf1cf119f999aebb8e88dfaa3d6a`，`code_bytes=62688`）；7 文件总计 **`147,200 B`（`143.8 KiB`）**，全套 unittest **34/34 PASS**（含 `test_unicorn_sd_native_fsys_and_83_fallback`）。
+  - **2026-12-04 真机纯 RAM 实测终验通过**：已同步更新 [`tools/a7c_stage1_ram_deploy.py`](../tools/a7c_stage1_ram_deploy.py) 与 [`release/beta-stage1-ram/`](../release/beta-stage1-ram/)，实机部署（日志 `.lab/logs/stage1-ram-deploy-20261204-224712.json`）后**成功热导入开源 `cinema_09.bin`（9 档电影 LUT）与 `film_12.bin`（12 档经典胶片），且 6 轴微调实拍/预览奏效**。
+
+### 9. 阶段 2.3 极简机身引导壳 + SD 卡 `/mods/` 热更新 + WBI 只读诊断（v2.3.4，离线 & Unicorn 33/33 & `qemu-a7c` Case A/B/C/D 全绿通过）
+- **两层架构源码（[`src/boot/`](../src/boot/)，100% MIT Clean-Room，零 libc / libgcc / RWX）**：
+  - [`a7c_preload.c`](../src/boot/a7c_preload.c) -> [`a7c_preload.so`](../.lab/builds/boot-a7c/a7c_preload.so)（**`4,876 B`**，SHA-256 `3835c00577b7eddb...`）：通过 `/etc/ld.so.preload` 挂接，仅当 `/proc/self/exe == /usr/bin/im.elf`、`uid == 0`、`/version.txt == 39119_05.2021111501` 且不存在 `/tmp/A7C_OFF` / `/setting/a7c_boot/disable` 时在 `fork()` 后的子进程中将亲和性绑定到 CPU 0（`NR_SCHED_SETAFFINITY=241`，不影响宿主 `im.elf` 多核运行）并 `double-fork` + `setsid` 启动后台守护。
+  - [`a7c_bootd.c`](../src/boot/a7c_bootd.c) + [`a7c_sd_fs.h`](../src/boot/a7c_sd_fs.h) -> [`a7c_bootd.elf`](../.lab/builds/boot-a7c/a7c_bootd.elf)（**`14,836 B`**，SHA-256 `2ee5b62ae3ff9360...`）：
+    - **v2.3.2**：读取 `/proc/self/mounts` 等待 `/tmp_bt tmpfs rw`（修复 `O_NOFOLLOW` 在 `/proc/mounts` 软链接上报 `-ELOOP` 问题）；v2.3.2 已实测通过 QEMU **Case A（无 SD 自动跳过）**、**Case B（`SD:/A7C_OFF` 熔断）** 与 **Case D（`boot.guard strikes=2`）**。
+    - **v2.3.3**：在发现 SD 有效载荷后、武装 `boot.guard` 与调用 `mlv2_guard` 前新增 `wait_im_settled()` 三重稳定门禁——轮询 `/proc/<pid>/status` (`Threads >= 150` 且连续 5 秒不变)、`/proc/<pid>/task/*/stat`（0 个 `D` 状态线程）以及 `.qemu_sd_test` 下 `uptime >= 120s`，避免在 `im.elf` 启动半途提前 `ptrace` 导致卡死；同时为子进程 `mlv2_guard` 增加 30 秒 `SIGKILL` 超时看门狗（自动释放 `ptrace`）。
+    - **v2.3.4**：实机/QEMU 抓包确认 Linux 3.0.27 上 `hwtimer2`/`hwtimer3` 冻结导致被调度到 CPU 2 的 `hrtimer_nanosleep` 永久挂起；在 `bootd_main()` 入口及 `a7c_preload.so` `fork` 子进程路径通过 `sched_setaffinity(241)` 强制绑定 CPU 0（mask=`0x1`）。机身 `/setting/a7c_boot/` 总占用仅 **`19,712 B`（~19.25 KiB）**。
+- **PC 工具链（[`tools/`](../tools/)）**：
+  - [`a7c_prepare_sd.py`](../tools/a7c_prepare_sd.py)：生成校验锁定的 SD 目录树或紧凑型 512 KiB MBR+exFAT 镜像（已生成 `.lab/qemu/a7c_sd_boot.img` `f26d6383734be6f3...` 与 `.lab/qemu/a7c_sd_off.img` `588563b77524e87b...`）。
+  - [`a7c_wbi_inspect.py`](../tools/a7c_wbi_inspect.py)：100% 只读检查本地/机身 `nflasha5` WBI 镜像与 `dmesg`（实测验证本机 `nflasha5.raw` `WBI_VALID`，`Resume Vec=0x00124d7c`，`nsect=656`），严禁将 ZV-E10 `ud_wbi_drop.elf` 刷入 α7C。
+  - [`a7c_stage2_boot_shell.py`](../tools/a7c_stage2_boot_shell.py)：默认 `--dry-run`，机身持久写入双门禁（`--apply --confirm-persistent-boot-shell`）与安全命令白名单（封堵 `qemu_sd_test` / `qemu-flush-cpu01` 测试标记）。
+- **ABI 与 Unicorn 全量验证**：`a7c_preload.so` (`shared`) 与 `a7c_bootd.elf` (`exec`) 均通过 `verify_elf_abi.py`（`dt_needed=[]`，`e_flags=0x5000200`）；`unittest discover -s tests -v` **33/33 PASS**（覆盖 `a7c_preload.so` 构造器及 `a7c_bootd.elf` 全部 12 类冷启动/延迟 `/tmp_bt` 挂载/熔断/exFAT 64-bit 路径）。
+- **`qemu-a7c` Case C 真自动冷启动终验结论（ALL PASS）**：复用 CoW `emmc.qcow2` 冷重启（`A7C_FRESH=0`）且全程不手工执行 `a7c_bootd.elf` 或 `taskset`，引导壳自动输出 `A7C_BOOTD_START` -> `IM_SETTLED threads=185 uptime=127` -> `GUARD_ARMED strike=1` -> `ZVC_INSMOD rc=0` -> `A7C_BOOT_OK mods=2 staged=91088`；`boot.guard` 自动复位为 `magic=0x47433741, strikes=0, stage=2`，`zvc_fl4` 正常驻留；实景截图核验第 7 页签 `★ (Mods)`、`Menu Touch Full ON`、`Look Picker` 全中文 6 轴微调及 `/tmp_bt/ZVC/test_cn3.bin` 热导入闭环全部通过（`ZERO_EXCEPTIONS`、`QEMU_CLEAN`）。
+
 ---
 
 ## 三、已确认的技术约束（接手必看，详情见 `docs/AGENT_GUIDE.md`）
@@ -115,15 +155,11 @@
 
 ---
 
-## 四、下一步执行计划（新对话接手起点）
+## 四、下一步执行计划
 
-1. ~~**阶段 1.1～1.3 — `mlv2` + `MenuTouchFull` + `LookPicker`+`zvc_fl4.ko` 离线与真机三轮跑通**~~：✅ 核心链路全部实机打通。
-2. **阶段 1.4 最终微调 — `MenuTouchFull.mod` v3.2（与用户确认优先级后执行）**：
-   - 已反汇编实证、待修复的 3 处精准靶点（详见 [`docs/AGENT_GUIDE.md`](AGENT_GUIDE.md#5-当前已知待修项menutouchfullmod-v31--v32-精准靶点)）：
-     1. 居中弹窗 `PAS_MenuListPopup` 补齐 `[view + 0x16c]` + `pnode`/原厂 `setPopupNext`/`setPopupPrev` 合法步进，解决 `影像尺寸`/`纵横比`/`高ISO降噪` 等同款弹窗点选不生效；
-     2. 增加 `press/release` 同界面态校验 + `~150ms` 切态防抖冷却，且严禁绕过原厂灰显过滤硬写 `menu + 0x1fc`，彻底根治 `动态影像1` 误跳 4K 及跨项串台出本机不支持的 `4K 60p`；
-     3. `Fn` 12 宫格补齐无缝宽热区，并反汇编 `viewUnified4.so` 用直设焦点/刷新替代“连发 4 个方向键”，根治不灵敏与跳格。
-3. **阶段 2（完整体）**：
-   - **2.1**：`LookPicker.mod` 补齐 7 项实时调参（`zvc_pack_adjust`）；
-   - **2.2**：SD 卡 `/ZVC/` 只读热导入（FAT32 + 只读 exFAT，单包支持 **1–18 款 LUT 同时装入**、SD 卡可放多个主题包热切换 + PC 端 `.cube`/配方打包脚本）；
-   - **2.3**：极简机身引导壳 + SD 卡 `/mods/` 热更新（无卡跳过、`A7C_OFF` 空文件熔断、`boot.guard` 连续失败保护 + `nflasha5` WBI 暖启动处理与拔电池冷启动验收）。
+1. ~~**阶段 1.1～1.4 — `mlv2` + `MenuTouchFull` v3.2 + `LookPicker` + `zvc_fl4.ko`（阶段 1 Beta 封板）**~~：✅ 离线、QEMU 与 4 轮真机纯 RAM 终验全部通过。
+2. **阶段 2（完整体）**：
+   - ~~**2.1**：`LookPicker.mod` v2.1（6 轴纯 RAM `zvc_fl4.ko` 实时微调 + 分槽位独立记忆）~~ — ✅ 离线、Unicorn、QEMU 与 **2026-12-04 真机实测全部验收通过**；
+   - ~~**2.2**：全中文 UI 适配 + SD 卡 `/ZVC/` 只读热导入（`LookPicker.mod` v2.2.2 + `zvc_sd.h` `libInfraFsys.so` 桥接 + `tools/a7c_pack_lut_bundle.py`）~~ — ✅ 离线、Unicorn 34/34、QEMU 与 **2026-12-04 真机实测全部验收通过**（并已同步至 `release/beta-stage1-ram/`）；
+   - **2.3**：极简机身引导壳 + SD 卡 `/mods/` 热更新（`src/boot/` + `tools/a7c_prepare_sd.py` + `tools/a7c_wbi_inspect.py` + `tools/a7c_stage2_boot_shell.py`）— ✅ `v2.3.4` 已通过 `qemu-a7c` Case A/B/C/D 自动冷启动终验；`a7c_sd_fs.h` 已于 2026-12-04 同步补入 `SD_O_LARGEFILE` 并通过 34/34 单元测试，**待重跑一次 QEMU 复核并由用户按人工双确认门禁决定是否实机部署**；
+3. **阶段 3（扩展 `.mod`）**：后续重点推进（`SilentShutterUnlock`、11-bit LCD 校色、构图遮罩、实验性 `FocusBracket` / `60 fps` 等）。

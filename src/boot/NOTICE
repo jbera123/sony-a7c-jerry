@@ -1,0 +1,38 @@
+MIT License
+
+Copyright (c) 2026 Sony a7C (ILCE-7C) Open Plugin Project Contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+------------------------------------------------------------------------
+Upstream Attributions & License Compatibility Notes
+------------------------------------------------------------------------
+
+1. The `-nostdlib` `/etc/ld.so.preload` double-fork bootstrapper design and
+   read-only SD block/FAT32/exFAT reader architecture were informed by
+   `ivica00/bionz-x-research` (MIT License):
+   - `tools/native_camera/mlv2/sd_boot_hook.c`
+   - `tools/native_camera/mlv2/card_read.c`
+
+2. `zvc_fl4.ko` is authored under the MIT License (`refs/a7c-look-picker/NOTICE`,
+   loaded cleanly from userland via `SYS_init_module` when present in SD
+   `/a7c_boot/zvc_fl4.ko`).
+
+3. No GPL-3.0 or PolyForm Noncommercial code from `ZV-E10-Custom-LUT` or
+   `a7c-look-picker/src/` is linked or included in `src/boot/`.

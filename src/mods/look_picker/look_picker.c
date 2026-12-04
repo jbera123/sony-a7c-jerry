@@ -1,26 +1,32 @@
 /* MIT License - See NOTICE in src/mods/look_picker/
- * LookPicker.mod: SMOD v2 Live-View Glass Rail 18-slot LUT picker for Sony ILCE-7C FW 2.00.
+ * LookPicker.mod: SMOD v2 Live-View Glass Rail 1-18 slot LUT picker, 6-axis pure-RAM
+ * ISP tune, and read-only SD /ZVC/ ZVLOOK01 hot-import for Sony ILCE-7C FW 2.00.
  *
  * Frontend architecture (zero heap alloc, zero idle redraw, >60% unobstructed live view):
  * - Left 62% (0..395): transparent liveview with a compact top-left Live Badge capsule.
- * - Right floating rail (396..628): translucent glass dock with family accent bar,
- *   3 family quick-tabs (ZV / FILM / GR), 5-row rolling viewport over Stock + 18 LUTs,
- *   10-step real-time Strength bar (10%..100% via zvc_fl4.ko strength10), and A/B + Done dock.
- * - Typography & color: Sony native proportional English font (0x02066005 with fallback),
+ * - Right floating rail (396..628): translucent glass dock with unified 3-tab header
+ *   ([滤镜] / [微调] / [导入]):
+ *   - MODE_LOOKS: 5-row rolling viewport over Stock + 1..18 LUTs, 10-step real-time
+ *     Strength slider, and [分组] / [原片] / [完成] dock.
+ *   - MODE_TUNE: 5-row rolling viewport over 6 pure-RAM zvc_fl4.ko hardware axes
+ *     (对比度, 高光, 阴影, 褪色, 饱和度, 强度) with per-slot independent memory,
+ *     center-zero bipolar / unipolar slider bar, and [重置] / [原片] / [完成] dock.
+ *   - MODE_PACKS: read-only SD /ZVC/ (mounted VFS + MBR/FAT32/64-bit exFAT fallback)
+ *     ZVLOOK01 bundle list with CRC32 validation and 4-step hot catalog swap.
+ * - Typography & color: Sony native CJK+Latin system font (0x02076000 with fallback),
  *   GPU-native Widget::setFilterColor + Widget::setLocalScale + GEN_Panel native 1px borders.
- * - Ergonomics: live preview on scroll (UP/DOWN), live strength adjust (LEFT/RIGHT),
- *   instant close keeping look (OK / MENU / Done / tap unobstructed liveview), A/B compare,
- *   and 2s long-press MENU shortcut.
  */
 #include <stdint.h>
 #include "zvc_looks_data.h"
+#include "zvc_sd.h"
 
 #define LP_MAGIC 0x4c504b32u /* "LPK2" */
 
 #define LP_ROWS        5
-#define LP_TOTAL_ITEMS 19 /* 0 = Stock (Off), 1..18 = LUT slots */
-#define LP_NUM_PANELS  25
-#define LP_NUM_LABELS  16
+#define LP_TOTAL_ITEMS 19 /* max 0 = Stock + 1..18 = LUT slots */
+#define LP_NUM_PARAMS  6
+#define LP_NUM_PANELS  26
+#define LP_NUM_LABELS  17
 #define LP_PANEL_BYTES 0x200u
 #define LP_LABEL_BYTES 0x400u
 
@@ -35,6 +41,8 @@
 #define KEY_RIGHT_REL   0x15010071u
 #define KEY_LEFT_PRESS  0x15010082u
 #define KEY_LEFT_REL    0x15010081u
+#define KEY_WHEEL_CW    0x15010092u
+#define KEY_WHEEL_CCW   0x150100a2u
 #define KEY_MENU_PRESS  0x150100f2u
 #define KEY_MENU_REL    0x150100f1u
 #define KEY_MENU_POLL   0x150100f0u
@@ -45,6 +53,9 @@
 #define ZVC_FD_CATALOG     0x7E5Eu
 #define ZVC_CATALOG_DIGEST 0x5c6715ffu
 #define ZVC_CATALOG_COMMIT 0x100u
+#define ZVC_CATALOG_VERIFY 0x102u
+#define ZVC_CATALOG_ABORT  0x261u
+#define ZVC_NEUTRAL_WORD   (9u | (9u << 5) | (9u << 10) | (9u << 15) | (0u << 20) | (10u << 24))
 
 #define LP_HOLD_MS 2000u
 
@@ -53,21 +64,39 @@
 #define HALIGN_CENTER 0x02066026u
 #define HALIGN_RIGHT  0x02066027u
 
-/* Font IDs */
+/* Font IDs: 0x02076000 supports Sony CJK + Latin glyphs on ILCE-7C FW 2.00 */
+#define FONT_SONY_CJK     0x02076000u
 #define FONT_SONY_ENGLISH 0x02066005u
-#define FONT_SONY_DEFAULT 0x02076000u
+
+/* View modes & 6 pure-RAM ISP hardware parameter indices */
+enum {
+    MODE_LOOKS = 0,
+    MODE_TUNE  = 1,
+    MODE_PACKS = 2
+};
+
+enum {
+    PAR_CONTRAST   = 0,
+    PAR_HIGHLIGHT  = 1,
+    PAR_SHADOW     = 2,
+    PAR_FADE       = 3,
+    PAR_SATURATION = 4,
+    PAR_STRENGTH   = 5
+};
 
 /* Hit-test target IDs */
 #define HIT_NONE       -1
 #define HIT_LIVEVIEW   -2
 #define HIT_ROW_BASE   0   /* 0..4 */
-#define HIT_TAB_BASE   10  /* 10..12: ZV / FILM / GR */
+#define HIT_TAB_BASE   10  /* 10..12: 滤镜 / 微调 / 导入 */
 #define HIT_STR_MINUS  20
 #define HIT_STR_PLUS   21
+#define HIT_STR_TRACK  22
+#define HIT_ACT_MODE   29
 #define HIT_ACT_AB     30
 #define HIT_ACT_DONE   31
 
-/* Panel index map (25 panels total) */
+/* Panel index map (26 panels total) */
 enum {
     PNL_BADGE = 0,
     PNL_BADGE_ACCENT = 1,
@@ -86,11 +115,12 @@ enum {
     PNL_STR_FILL = 20,
     PNL_STR_MINUS = 21,
     PNL_STR_PLUS = 22,
-    PNL_ACT_AB = 23,
-    PNL_ACT_DONE = 24
+    PNL_ACT_MODE = 23,
+    PNL_ACT_AB = 24,
+    PNL_ACT_DONE = 25
 };
 
-/* Label index map (16 labels total) */
+/* Label index map (17 labels total) */
 enum {
     LBL_BADGE = 0,
     LBL_HDR_TITLE = 1,
@@ -103,8 +133,9 @@ enum {
     LBL_STR_VAL = 11,
     LBL_STR_MINUS = 12,
     LBL_STR_PLUS = 13,
-    LBL_ACT_AB = 14,
-    LBL_ACT_DONE = 15
+    LBL_ACT_MODE = 14,
+    LBL_ACT_AB = 15,
+    LBL_ACT_DONE = 16
 };
 
 /* Verified Sony ILCE-7C FW 2.00 libObj.so symbols (ref base 0x05d00000). */
@@ -164,25 +195,48 @@ struct lp_timespec {
     long tv_nsec;
 };
 
+struct lp_slot_adj {
+    int8_t  contrast;   /* -9..+9 */
+    int8_t  saturation; /* -9..+9 */
+    int8_t  highlight;  /* -9..+9 */
+    int8_t  shadow;     /* -9..+9 */
+    uint8_t fade;       /*  0..9  */
+    uint8_t strength10; /*  1..10 */
+    uint8_t pad[2];
+};
+
 struct lp_state {
     uint32_t status_magic;   /* 0x46534c31u ("FSL1"): mlv2 Mods menu live status label */
-    char     status_text[16]; /* e.g. "Off", "Velvia 70%" (NUL-terminated, <= 15 chars) */
+    char     status_text[16]; /* e.g. "关闭", "鲜艳 Vel 90%*" (NUL-terminated, <= 15 bytes) */
     uint32_t magic;
     int32_t  attached;
     int32_t  visible;
-    int32_t  cursor;      /* 0 = Stock, 1..18 = LUT slots */
-    int32_t  scroll_top;  /* 0..14 */
-    int32_t  sel;         /* effective applied slot: 0..18 */
-    int32_t  last_sel;    /* remembered non-zero LUT slot: 1..18 */
-    int32_t  strength10;  /* 1..10 (10%..100%) */
+    int32_t  cursor;      /* 0 = Stock, 1..active_count = LUT slots */
+    int32_t  scroll_top;  /* 0..max_scroll */
+    int32_t  sel;         /* effective applied slot: 0..active_count */
+    int32_t  last_sel;    /* remembered non-zero LUT slot: 1..active_count */
+    int32_t  strength10;  /* active slot strength: 1..10 (10%..100%) */
     int32_t  ab_orig;     /* 1 = A/B comparing original Stock */
     int32_t  pressed_hit; /* active touch press hit id or HIT_NONE */
     int32_t  catalog_ready;
     int32_t  last_apply_rc;
     uint32_t dirty;
-    int32_t  pending_slot_delta; /* written by input thread, drained by UI thread */
-    int32_t  pending_str_delta;  /* written by input thread, drained by UI thread */
-    uint32_t pending_close;      /* written by input thread, drained by UI thread */
+    int32_t  pending_slot_delta;  /* written by input thread, drained by UI thread */
+    int32_t  pending_str_delta;   /* written by input thread, drained by UI thread */
+    uint32_t pending_close;       /* written by input thread, drained by UI thread */
+    int32_t  view_mode;           /* MODE_LOOKS, MODE_TUNE, or MODE_PACKS */
+    int32_t  tune_idx;            /* 0..5 focused parameter in MODE_TUNE */
+    int32_t  tune_scroll;         /* 0..1 rolling offset in MODE_TUNE */
+    int32_t  touch_x;             /* last valid touch X for direct slider track tap */
+    int32_t  pending_wheel_delta; /* written by input thread, drained by UI thread */
+    uint32_t pending_enter;       /* written by input thread, drained by UI thread */
+    uint32_t pending_menu;        /* written by input thread, drained by UI thread */
+    uint32_t cur_digest;          /* active zvc_fl4 catalog digest */
+    int32_t  active_count;        /* 1..18 LUTs in active catalog */
+    int32_t  custom_pack;         /* 0 = built-in 18 LUTs, 1 = SD imported ZVLOOK01 pack */
+    int32_t  pack_cursor;         /* 0 = built-in default, 1..sd.pack_count = SD pack */
+    int32_t  pack_scroll;
+    int32_t  pack_applied_idx;    /* 0 = built-in default, 1..sd.pack_count = active pack */
     uint32_t ticks;
     uint32_t last_tick_ms;
     uint32_t tid;
@@ -209,36 +263,73 @@ struct lp_state {
     uint32_t ticker_layer_id;
     uintptr_t orig_ticker_vptr;
     uintptr_t vtable[42];
+    struct lp_slot_adj slot_adj[LP_TOTAL_ITEMS];
+    struct zvc_sd_ctx sd;
+    uint8_t  pkt_buf[ZVC_PKT_BYTES];
+    char     look_names[LP_TOTAL_ITEMS][32];
+    char     pack_banner[36];
     uint8_t  panels[LP_NUM_PANELS][LP_PANEL_BYTES];
     uint8_t  ticker_buf[LP_PANEL_BYTES];
     uint8_t  labels[LP_NUM_LABELS][LP_LABEL_BYTES];
     char     texts[LP_NUM_LABELS][48];
 };
 
-_Static_assert(sizeof(struct lp_state) <= 32768u, "lp_state fits --bss 32768");
+_Static_assert(sizeof(struct lp_state) <= 49152u, "lp_state fits --bss 49152");
 
-/* Concise display labels for the 19 rolling slots (0 = Stock, 1..18 = LUTs). */
-static const char lp_short_names[LP_TOTAL_ITEMS][20] = {
-    "Stock (Off)",
-    "Standard ST",
-    "Portrait PT",
-    "Neutral NT",
-    "Film FL",
+/* Built-in localized display names (0 = Stock, 1..8 Sony kept as ST/PT/..., 9..18 Fuji/Ricoh CN). */
+static const char lp_builtin_names[LP_TOTAL_ITEMS][24] = {
+    "关闭 (原厂)",
+    "Sony ST",
+    "Sony PT",
+    "Sony NT",
+    "Sony FL",
     "Sony FL2",
     "Sony FL3",
-    "Instant IN",
-    "Soft Highkey",
-    "Classic Chrome",
-    "Classic Neg",
-    "Nostalgic Neg",
-    "Astia",
-    "Velvia",
-    "Pro Neg Hi",
-    "Pro Neg Std",
-    "Provia",
-    "GR Positive",
-    "GR Negative"
+    "Sony IN",
+    "Sony SH",
+    "经典正片 CC",
+    "经典负片 NC",
+    "怀旧负片 NN",
+    "柔和 Astia",
+    "鲜艳 Velvia",
+    "高反差人像 Hi",
+    "标准人像 Std",
+    "标准 Provia",
+    "理光正片",
+    "理光负片"
 };
+
+/* Refined dark-glass palette (Sony FX3 / Leica Q translucent HUD aesthetic) */
+static const unsigned char C_TRANSPARENT[4] = {  0,   0,   0,   0};
+static const unsigned char C_RAIL_BG[4]     = { 14,  17,  24, 214};
+static const unsigned char C_RAIL_EDGE[4]   = {120, 138, 166,  92};
+static const unsigned char C_BADGE_BG[4]    = { 12,  15,  21, 188};
+static const unsigned char C_BADGE_EDGE[4]  = {140, 158, 184,  88};
+static const unsigned char C_DIV[4]         = { 72,  84, 104, 110};
+
+static const unsigned char C_TAB_IDLE[4]    = { 24,  30,  42, 195};
+static const unsigned char C_TAB_ACTIVE[4]  = { 44,  58,  82, 238};
+static const unsigned char C_TAB_PRESS[4]   = {234, 114,  36, 245};
+static const unsigned char C_TAB_EDGE[4]    = { 76,  90, 114, 110};
+
+static const unsigned char C_ROW_IDLE[4]    = { 22,  27,  37, 178};
+static const unsigned char C_ROW_FOCUS[4]   = { 38,  54,  80, 236};
+static const unsigned char C_ROW_ACTIVE[4]  = { 48,  38,  26, 212};
+static const unsigned char C_ROW_PRESS[4]   = {234, 114,  36, 245};
+static const unsigned char C_ROW_EDGE[4]    = { 54,  64,  82,  80};
+
+static const unsigned char C_TRACK[4]       = { 34,  42,  56, 210};
+static const unsigned char C_PILL_BG[4]     = { 30,  37,  50, 220};
+static const unsigned char C_PILL_AB_ON[4]  = { 92,  52,  22, 238};
+static const unsigned char C_PILL_EDGE[4]   = { 92, 108, 134, 130};
+static const unsigned char C_PILL_PRESS[4]  = {234, 114,  36, 248};
+static const unsigned char C_MUTED_BAR[4]   = { 58,  68,  84, 160};
+
+/* Text tints (GPU-native Widget::setFilterColor) */
+static const unsigned char T_WHITE[4]       = {248, 250, 252, 255};
+static const unsigned char T_SOFT[4]        = {198, 208, 224, 255};
+static const unsigned char T_MUTED[4]       = {136, 150, 172, 255};
+static const unsigned char T_AMBER[4]       = {248, 174,  76, 255};
 
 extern uint8_t __smod_bss[] __attribute__((visibility("hidden")));
 #define LP_STATE ((volatile struct lp_state *)__smod_bss)
@@ -334,10 +425,125 @@ static int uint_append(char *dst, int pos, int cap, uint32_t v, int pad2) {
     return pos;
 }
 
-static uint32_t zvc_pack_strength(int32_t strength10) {
-    uint32_t st = (strength10 < 1) ? 1u : (strength10 > 10 ? 10u : (uint32_t)strength10);
-    /* Neutral 7-axis adjust word with strength10 in bits [27:24], packed >> 28 == 0. */
-    return 9u | (9u << 5) | (9u << 10) | (9u << 15) | (0u << 20) | (st << 24);
+static int hex8_append(char *dst, int pos, int cap, uint32_t v) {
+    static const char H[17] = "0123456789ABCDEF";
+    for (int s = 28; s >= 0 && pos < cap - 1; s -= 4) {
+        dst[pos++] = H[(v >> s) & 0xfu];
+    }
+    dst[pos] = '\0';
+    return pos;
+}
+
+static int signed_append(char *dst, int pos, int cap, int32_t v) {
+    if (v > 0) {
+        pos = str_append(dst, pos, cap, "+");
+        return uint_append(dst, pos, cap, (uint32_t)v, 0);
+    }
+    if (v < 0) {
+        pos = str_append(dst, pos, cap, "-");
+        return uint_append(dst, pos, cap, (uint32_t)(-v), 0);
+    }
+    return str_append(dst, pos, cap, "0");
+}
+
+static int utf8_copy_bounded(char *dst, int pos, int cap, const char *src, int max_bytes) {
+    int i = 0;
+    int last_good = pos;
+    if (cap <= 0 || pos >= cap - 1) return pos;
+    int limit = (max_bytes < (cap - 1 - pos)) ? max_bytes : (cap - 1 - pos);
+    while (src[i] && i < limit) {
+        uint8_t c = (uint8_t)src[i];
+        int seq_len = 1;
+        if (c < 0x80u) seq_len = 1;
+        else if ((c & 0xE0u) == 0xC0u) seq_len = 2;
+        else if ((c & 0xF0u) == 0xE0u) seq_len = 3;
+        else if ((c & 0xF8u) == 0xF0u) seq_len = 4;
+        else break;
+        if (i + seq_len > limit) break;
+        int ok = 1;
+        for (int k = 0; k < seq_len; k++) {
+            if (!src[i + k]) { ok = 0; break; }
+            dst[pos + i + k] = src[i + k];
+        }
+        if (!ok) break;
+        i += seq_len;
+        last_good = pos + i;
+    }
+    dst[last_good] = '\0';
+    return last_good;
+}
+
+static int utf8_visual_cols(const char *s) {
+    int cols = 0;
+    for (int i = 0; s[i]; i++) {
+        uint8_t c = (uint8_t)s[i];
+        if (c < 0x80u) cols += 1;
+        else if ((c & 0xC0u) != 0x80u) cols += 2;
+    }
+    return cols;
+}
+
+static int32_t clamp_i32(int32_t v, int32_t lo, int32_t hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+static void lp_reset_adj(volatile struct lp_slot_adj *a) {
+    a->contrast = 0;
+    a->saturation = 0;
+    a->highlight = 0;
+    a->shadow = 0;
+    a->fade = 0u;
+    a->strength10 = 10u;
+    a->pad[0] = 0u;
+    a->pad[1] = 0u;
+}
+
+static void lp_reset_all_adj(volatile struct lp_state *s) {
+    for (int i = 0; i < LP_TOTAL_ITEMS; i++) lp_reset_adj(&s->slot_adj[i]);
+}
+
+static void lp_load_builtin_names(volatile struct lp_state *s) {
+    for (int i = 0; i < LP_TOTAL_ITEMS; i++) {
+        (void)utf8_copy_bounded((char *)s->look_names[i], 0, 32, lp_builtin_names[i], 31);
+    }
+}
+
+static int lp_adj_is_tone_mod(const volatile struct lp_slot_adj *a) {
+    return a->contrast != 0 || a->saturation != 0 ||
+           a->highlight != 0 || a->shadow != 0 || a->fade != 0u;
+}
+
+static int lp_adj_is_any_mod(const volatile struct lp_slot_adj *a) {
+    return lp_adj_is_tone_mod(a) || a->strength10 != 10u;
+}
+
+static int lp_total_items(const volatile struct lp_state *s) {
+    int32_t cnt = (s->active_count >= 1 && s->active_count <= (int32_t)ZVC_LOOK_COUNT)
+                      ? s->active_count
+                      : (int32_t)ZVC_LOOK_COUNT;
+    return cnt + 1;
+}
+
+static void lp_sync_active_strength(volatile struct lp_state *s) {
+    if (s->sel > 0 && s->sel <= s->active_count) {
+        s->strength10 = (int32_t)s->slot_adj[s->sel].strength10;
+    } else if (s->last_sel > 0 && s->last_sel <= s->active_count) {
+        s->strength10 = (int32_t)s->slot_adj[s->last_sel].strength10;
+    } else {
+        s->strength10 = 10;
+    }
+}
+
+static uint32_t zvc_pack_adjust(const volatile struct lp_slot_adj *a) {
+    uint32_t con = (uint32_t)(clamp_i32((int32_t)a->contrast, -9, 9) + 9);
+    uint32_t sat = (uint32_t)(clamp_i32((int32_t)a->saturation, -9, 9) + 9);
+    uint32_t hi  = (uint32_t)(clamp_i32((int32_t)a->highlight, -9, 9) + 9);
+    uint32_t shd = (uint32_t)(clamp_i32((int32_t)a->shadow, -9, 9) + 9);
+    uint32_t fad = (uint32_t)clamp_i32((int32_t)a->fade, 0, 9);
+    uint32_t st  = (uint32_t)clamp_i32((int32_t)a->strength10, 1, 10);
+    return con | (sat << 5) | (hi << 10) | (shd << 15) | (fad << 20) | (st << 24);
 }
 
 static int32_t zvc_write_reg(uint32_t fd, uint32_t arg1, uint32_t arg2) {
@@ -345,10 +551,14 @@ static int32_t zvc_write_reg(uint32_t fd, uint32_t arg1, uint32_t arg2) {
 }
 
 static int32_t zvc_ensure_catalog(volatile struct lp_state *s) {
-    uint32_t word = zvc_pack_strength(s->strength10);
-    int32_t rc = zvc_write_reg(ZVC_FD_APPLY, word, 1u);
+    int32_t max_slot = (s->active_count >= 1 && s->active_count <= (int32_t)ZVC_LOOK_COUNT)
+                           ? s->active_count
+                           : (int32_t)ZVC_LOOK_COUNT;
+    int32_t sel = clamp_i32(s->sel, 0, max_slot);
+    uint32_t word = (sel == 0) ? ZVC_NEUTRAL_WORD : zvc_pack_adjust(&s->slot_adj[sel]);
+    int32_t rc = zvc_write_reg(ZVC_FD_APPLY, ZVC_NEUTRAL_WORD, 1u);
     if (rc == 0) {
-        rc = zvc_write_reg(ZVC_FD_APPLY, word, (uint32_t)s->sel);
+        rc = zvc_write_reg(ZVC_FD_APPLY, word, (uint32_t)sel);
         s->catalog_ready = 1;
         s->last_apply_rc = rc;
         return rc;
@@ -377,7 +587,10 @@ static int32_t zvc_ensure_catalog(volatile struct lp_state *s) {
             lp_log("fd_cat_err", (uint32_t)crc);
             return crc;
         }
-        rc = zvc_write_reg(ZVC_FD_APPLY, word, (uint32_t)s->sel);
+        s->cur_digest = ZVC_CATALOG_DIGEST;
+        s->active_count = (int32_t)ZVC_LOOK_COUNT;
+        s->custom_pack = 0;
+        rc = zvc_write_reg(ZVC_FD_APPLY, word, (uint32_t)sel);
         lp_log("cat_loaded", (uint32_t)rc);
     } else {
         lp_log("no_kmod", (uint32_t)rc);
@@ -388,8 +601,11 @@ static int32_t zvc_ensure_catalog(volatile struct lp_state *s) {
 }
 
 static int32_t zvc_apply_slot(volatile struct lp_state *s, int32_t slot) {
-    int32_t target = slot < 0 ? 0 : (slot > (int32_t)ZVC_LOOK_COUNT ? (int32_t)ZVC_LOOK_COUNT : slot);
-    uint32_t word = zvc_pack_strength(s->strength10);
+    int32_t max_slot = (s->active_count >= 1 && s->active_count <= (int32_t)ZVC_LOOK_COUNT)
+                           ? s->active_count
+                           : (int32_t)ZVC_LOOK_COUNT;
+    int32_t target = clamp_i32(slot, 0, max_slot);
+    uint32_t word = (target == 0) ? ZVC_NEUTRAL_WORD : zvc_pack_adjust(&s->slot_adj[target]);
     int32_t rc = zvc_write_reg(ZVC_FD_APPLY, word, (uint32_t)target);
     if (rc == -22 && !s->catalog_ready) {
         rc = zvc_ensure_catalog(s);
@@ -400,8 +616,64 @@ static int32_t zvc_apply_slot(volatile struct lp_state *s, int32_t slot) {
     return rc;
 }
 
-/* Family classification: 0 = ZV (1..8), 1 = FILM (9..16), 2 = GR (17..18), 3 = Stock (0). */
-static int lp_slot_family(int32_t slot) {
+__attribute__((noinline))
+static int32_t lp_hot_swap_catalog(volatile struct lp_state *s, const uint8_t *bundle_buf,
+                                   uint32_t count, uint32_t new_digest) {
+    int32_t is_hot = (s->catalog_ready && zvc_write_reg(ZVC_FD_CATALOG, s->cur_digest, ZVC_CATALOG_VERIFY) == 0);
+    if (is_hot) {
+        int32_t rc = zvc_write_reg(ZVC_FD_CATALOG, s->cur_digest, 0x200u + count);
+        if (rc != 0) return rc;
+        for (uint32_t i = 0u; i < count; i++) {
+            const uint8_t *pkt_ptr;
+            if (bundle_buf) {
+                const uint8_t *rec = bundle_buf + ZVC_BUNDLE_HDR_BYTES + i * ZVC_BUNDLE_REC_BYTES;
+                zvc_bundle_build_pkt(rec, i, (uint8_t *)s->pkt_buf);
+                pkt_ptr = (const uint8_t *)s->pkt_buf;
+            } else {
+                pkt_ptr = zvc_look_packets[i];
+            }
+            rc = zvc_write_reg(ZVC_FD_LOAD, (uint32_t)(uintptr_t)pkt_ptr, ZVC_PKT_BYTES);
+            if (rc != 0) {
+                (void)zvc_write_reg(ZVC_FD_CATALOG, 0u, ZVC_CATALOG_ABORT);
+                return rc;
+            }
+        }
+        rc = zvc_write_reg(ZVC_FD_CATALOG, ZVC_NEUTRAL_WORD, 0x240u);
+        if (rc != 0) {
+            (void)zvc_write_reg(ZVC_FD_CATALOG, 0u, ZVC_CATALOG_ABORT);
+            return rc;
+        }
+        rc = zvc_write_reg(ZVC_FD_CATALOG, new_digest, 0x260u);
+        if (rc != 0) {
+            (void)zvc_write_reg(ZVC_FD_CATALOG, 0u, ZVC_CATALOG_ABORT);
+            return rc;
+        }
+        return 0;
+    }
+
+    int32_t rc = zvc_write_reg(ZVC_FD_CATALOG, 0u, count);
+    if (rc != 0) return rc;
+    for (uint32_t i = 0u; i < count; i++) {
+        const uint8_t *pkt_ptr;
+        if (bundle_buf) {
+            const uint8_t *rec = bundle_buf + ZVC_BUNDLE_HDR_BYTES + i * ZVC_BUNDLE_REC_BYTES;
+            zvc_bundle_build_pkt(rec, i, (uint8_t *)s->pkt_buf);
+            pkt_ptr = (const uint8_t *)s->pkt_buf;
+        } else {
+            pkt_ptr = zvc_look_packets[i];
+        }
+        rc = zvc_write_reg(ZVC_FD_LOAD, (uint32_t)(uintptr_t)pkt_ptr, ZVC_PKT_BYTES);
+        if (rc != 0) return rc;
+    }
+    rc = zvc_write_reg(ZVC_FD_CATALOG, new_digest, ZVC_CATALOG_COMMIT);
+    if (rc != 0) return rc;
+    return zvc_write_reg(ZVC_FD_APPLY, ZVC_NEUTRAL_WORD, 0u);
+}
+
+/* Family classification: 0 = ZV (1..8), 1 = FILM (9..16), 2 = GR (17..18), 3 = Stock/Custom. */
+static int lp_slot_family(const volatile struct lp_state *s, int32_t slot) {
+    if (slot <= 0) return 3;
+    if (s->custom_pack) return 1;
     if (slot >= 1 && slot <= 8) return 0;
     if (slot >= 9 && slot <= 16) return 1;
     if (slot >= 17 && slot <= 18) return 2;
@@ -453,14 +725,14 @@ static int init_label(void *buf, uint32_t layer_id, uint32_t halign) {
     lp_memset(buf, 0, LP_LABEL_BYTES);
     ((ctor_fn)FN_LABEL_CTOR)(buf);
     uint32_t attrs[6] = {
-        FONT_SONY_ENGLISH, 0x0207a00fu, 0x0207a000u, halign, 0x02076002u, 0xffffffffu
+        FONT_SONY_CJK, 0x0207a00fu, 0x0207a000u, halign, 0x02076002u, 0xffffffffu
     };
     lp_memcpy((uint8_t *)buf + 0x2b4u, attrs, sizeof(attrs));
-    ((u32_fn)FN_LABEL_SET_FONT)(buf, FONT_SONY_ENGLISH);
+    ((u32_fn)FN_LABEL_SET_FONT)(buf, FONT_SONY_CJK);
     if (!*(void *const *)((const uint8_t *)buf + 0x1f4u)) {
-        attrs[0] = FONT_SONY_DEFAULT;
+        attrs[0] = FONT_SONY_ENGLISH;
         lp_memcpy((uint8_t *)buf + 0x2b4u, attrs, sizeof(attrs));
-        ((u32_fn)FN_LABEL_SET_FONT)(buf, FONT_SONY_DEFAULT);
+        ((u32_fn)FN_LABEL_SET_FONT)(buf, FONT_SONY_ENGLISH);
     }
     ((u32_fn)FN_LABEL_SET_HALIGN)(buf, halign);
     ((u32_fn)FN_LABEL_SET_VALIGN)(buf, 1u /* middle */);
@@ -469,21 +741,46 @@ static int init_label(void *buf, uint32_t layer_id, uint32_t halign) {
     return 0;
 }
 
+static int lp_format_param_val(char *dst, int pos, int cap,
+                               const volatile struct lp_slot_adj *a, int idx) {
+    if (idx == PAR_CONTRAST)   return signed_append(dst, pos, cap, (int32_t)a->contrast);
+    if (idx == PAR_HIGHLIGHT)  return signed_append(dst, pos, cap, (int32_t)a->highlight);
+    if (idx == PAR_SHADOW)     return signed_append(dst, pos, cap, (int32_t)a->shadow);
+    if (idx == PAR_FADE)       return uint_append(dst, pos, cap, (uint32_t)a->fade, 0);
+    if (idx == PAR_SATURATION) return signed_append(dst, pos, cap, (int32_t)a->saturation);
+    pos = uint_append(dst, pos, cap, (uint32_t)a->strength10 * 10u, 0);
+    return str_append(dst, pos, cap, "%");
+}
+
+static int lp_param_is_mod(const volatile struct lp_slot_adj *a, int idx) {
+    if (idx == PAR_CONTRAST)   return a->contrast != 0;
+    if (idx == PAR_HIGHLIGHT)  return a->highlight != 0;
+    if (idx == PAR_SHADOW)     return a->shadow != 0;
+    if (idx == PAR_FADE)       return a->fade != 0u;
+    if (idx == PAR_SATURATION) return a->saturation != 0;
+    return a->strength10 != 10u;
+}
+
 static void lp_update_status_text(volatile struct lp_state *s) {
     char buf[16];
     int p = 0;
     if (s->sel == 0) {
-        p = str_append(buf, p, 16, "Off");
+        p = str_append(buf, p, 16, "关闭");
     } else {
-        const char *nm = zvc_look_names[s->sel - 1];
-        int pct = s->strength10 * 10;
-        int max_nm = (pct >= 100) ? 10 : 11;
-        int i = 0;
-        while (nm[i] && i < max_nm) buf[p++] = nm[i++];
+        const char *nm = (const char *)s->look_names[s->sel];
+        const volatile struct lp_slot_adj *a = &s->slot_adj[s->sel];
+        int pct = (int)a->strength10 * 10;
+        int toned = lp_adj_is_tone_mod(a);
+        /* Suffix is " 100%*" (6) / " 100%" (5) / " 90%*" (5) / " 90%" (4) */
+        int sfx = 1 + (pct >= 100 ? 3 : 2) + 1 + (toned ? 1 : 0);
+        int max_nm = 15 - sfx;
+        p = utf8_copy_bounded(buf, 0, 16, nm, max_nm);
         while (p > 0 && buf[p - 1] == ' ') p--;
+        buf[p] = '\0';
         p = str_append(buf, p, 16, " ");
         p = uint_append(buf, p, 16, (uint32_t)pct, 0);
         p = str_append(buf, p, 16, "%");
+        if (toned) p = str_append(buf, p, 16, "*");
     }
     buf[p] = '\0';
     lp_memcpy((void *)s->status_text, buf, 16u);
@@ -491,82 +788,62 @@ static void lp_update_status_text(volatile struct lp_state *s) {
 }
 
 static void lp_sync_scroll(volatile struct lp_state *s) {
+    int total = lp_total_items(s);
+    int max_top = (total > LP_ROWS) ? (total - LP_ROWS) : 0;
     int32_t top = s->cursor - 2;
     if (top < 0) top = 0;
-    if (top > LP_TOTAL_ITEMS - LP_ROWS) top = LP_TOTAL_ITEMS - LP_ROWS;
+    if (top > max_top) top = max_top;
     s->scroll_top = top;
 }
 
-static void lp_draw(volatile struct lp_state *s) {
-    lp_update_status_text(s);
-    /* Refined dark-glass palette (Sony FX3 / Leica Q translucent HUD aesthetic) */
-    static const unsigned char C_TRANSPARENT[4] = {  0,   0,   0,   0};
-    static const unsigned char C_RAIL_BG[4]     = { 14,  17,  24, 214};
-    static const unsigned char C_RAIL_EDGE[4]   = {120, 138, 166,  92};
-    static const unsigned char C_BADGE_BG[4]    = { 12,  15,  21, 188};
-    static const unsigned char C_BADGE_EDGE[4]  = {140, 158, 184,  88};
-    static const unsigned char C_DIV[4]         = { 72,  84, 104, 110};
+static void lp_sync_tune_scroll(volatile struct lp_state *s) {
+    int32_t top = s->tune_idx - 2;
+    if (top < 0) top = 0;
+    if (top > LP_NUM_PARAMS - LP_ROWS) top = LP_NUM_PARAMS - LP_ROWS;
+    s->tune_scroll = top;
+}
 
-    static const unsigned char C_TAB_IDLE[4]    = { 24,  30,  42, 195};
-    static const unsigned char C_TAB_ACTIVE[4]  = { 44,  58,  82, 238};
-    static const unsigned char C_TAB_PRESS[4]   = {234, 114,  36, 245};
-    static const unsigned char C_TAB_EDGE[4]    = { 76,  90, 114, 110};
+static void lp_sync_pack_scroll(volatile struct lp_state *s) {
+    int total = 1 + s->sd.pack_count;
+    int max_top = (total > LP_ROWS) ? (total - LP_ROWS) : 0;
+    int32_t top = s->pack_cursor - 2;
+    if (top < 0) top = 0;
+    if (top > max_top) top = max_top;
+    s->pack_scroll = top;
+}
 
-    static const unsigned char C_ROW_IDLE[4]    = { 22,  27,  37, 178};
-    static const unsigned char C_ROW_FOCUS[4]   = { 38,  54,  80, 236};
-    static const unsigned char C_ROW_ACTIVE[4]  = { 48,  38,  26, 212};
-    static const unsigned char C_ROW_PRESS[4]   = {234, 114,  36, 245};
-    static const unsigned char C_ROW_EDGE[4]    = { 54,  64,  82,  80};
-
-    static const unsigned char C_TRACK[4]       = { 34,  42,  56, 210};
-    static const unsigned char C_PILL_BG[4]     = { 30,  37,  50, 220};
-    static const unsigned char C_PILL_AB_ON[4]  = { 92,  52,  22, 238};
-    static const unsigned char C_PILL_EDGE[4]   = { 92, 108, 134, 130};
-    static const unsigned char C_PILL_PRESS[4]  = {234, 114,  36, 248};
-    static const unsigned char C_MUTED_BAR[4]   = { 58,  68,  84, 160};
-
-    /* Text tints (GPU-native Widget::setFilterColor) */
-    static const unsigned char T_WHITE[4]       = {248, 250, 252, 255};
-    static const unsigned char T_SOFT[4]        = {198, 208, 224, 255};
-    static const unsigned char T_MUTED[4]       = {136, 150, 172, 255};
-    static const unsigned char T_AMBER[4]       = {248, 174,  76, 255};
-
-    /* Precomputed fill bar widths for strength10 = 0..10 (track width = 128px) */
-    static const uint16_t STR_W[11] = {0, 13, 26, 38, 51, 64, 77, 90, 102, 115, 128};
-
-    if (!s->attached || !s->layer) return;
-    s->dirty = 0u;
-
-    int32_t eff_slot = s->ab_orig ? 0 : s->sel;
-    int eff_fam = lp_slot_family(eff_slot);
-    int cur_fam = lp_slot_family(s->cursor);
-    const unsigned char *accent = lp_family_accent(cur_fam);
+__attribute__((noinline))
+static void lp_draw_badge_and_tabs(volatile struct lp_state *s, int32_t eff_slot,
+                                   int32_t active_slot, const unsigned char *accent) {
+    int eff_fam = lp_slot_family(s, eff_slot);
     const unsigned char *badge_acc = lp_family_accent(eff_fam);
 
     /* ---- 1. Top-Left Compact Live Badge (unobstructed liveview zone) ---- */
-    place_panel((void *)s->panels[PNL_BADGE], 16, 16, 224, 38);
+    place_panel((void *)s->panels[PNL_BADGE], 16, 16, 240, 38);
     style_panel((void *)s->panels[PNL_BADGE], C_BADGE_BG, C_BADGE_EDGE, 1.0f);
     place_panel((void *)s->panels[PNL_BADGE_ACCENT], 17, 17, 4, 36);
     style_panel((void *)s->panels[PNL_BADGE_ACCENT], badge_acc, C_TRANSPARENT, 0.0f);
 
-    static const char fam_tags[4][8] = {"ZV", "FILM", "GR", "STOCK"};
+    static const char fam_tags[4][8] = {"ZV", "FILM", "GR", "原厂"};
     char *btxt = (char *)s->texts[LBL_BADGE];
     int bp = 0;
     if (s->ab_orig) {
-        bp = str_append(btxt, bp, 48, "ORIG | A/B Compare");
+        bp = str_append(btxt, bp, 48, "原片 | A/B 对比");
     } else if (eff_slot > 0) {
-        bp = str_append(btxt, bp, 48, fam_tags[eff_fam]);
+        const volatile struct lp_slot_adj *ea = &s->slot_adj[eff_slot];
+        bp = str_append(btxt, bp, 48, s->custom_pack ? "SD" : fam_tags[eff_fam]);
         bp = str_append(btxt, bp, 48, " | ");
-        bp = str_append(btxt, bp, 48, lp_short_names[eff_slot]);
+        bp = utf8_copy_bounded(btxt, bp, 48, (const char *)s->look_names[eff_slot], 24);
         bp = str_append(btxt, bp, 48, " ");
-        bp = uint_append(btxt, bp, 48, (uint32_t)(s->strength10 * 10), 0);
+        bp = uint_append(btxt, bp, 48, (uint32_t)ea->strength10 * 10u, 0);
         bp = str_append(btxt, bp, 48, "%");
+        if (lp_adj_is_tone_mod(ea)) bp = str_append(btxt, bp, 48, " *");
     } else {
-        bp = str_append(btxt, bp, 48, "STOCK | Off");
+        bp = str_append(btxt, bp, 48, "原厂 | 关闭");
     }
     if (s->last_apply_rc != 0) str_append(btxt, bp, 48, " !");
-    place_label_scaled((void *)s->labels[LBL_BADGE], 28, 20, 206, 28,
-                       0.80f, 1.250f, eff_slot > 0 ? T_WHITE : (s->ab_orig ? T_AMBER : T_SOFT));
+    place_label_scaled((void *)s->labels[LBL_BADGE], 28, 20, 222, 28,
+                       0.78f, 1.282f, eff_slot > 0 ? T_WHITE : (s->ab_orig ? T_AMBER : T_SOFT));
     ((text_fn)FN_LABEL_SET_TEXT)((void *)s->labels[LBL_BADGE], btxt);
 
     /* ---- 2. Right Floating Glass Rail ---- */
@@ -575,53 +852,124 @@ static void lp_draw(volatile struct lp_state *s) {
     place_panel((void *)s->panels[PNL_RAIL_ACCENT], 397, 15, 230, 3);
     style_panel((void *)s->panels[PNL_RAIL_ACCENT], accent, C_TRANSPARENT, 0.0f);
 
-    /* Header row: small uppercase kicker + right slot counter */
+    /* Header row (expanded title width prevents long-name clipping) */
     char *ht = (char *)s->texts[LBL_HDR_TITLE];
-    str_append(ht, 0, 48, "CREATIVE LOOK");
-    place_label_scaled((void *)s->labels[LBL_HDR_TITLE], 408, 26, 138, 24, 0.72f, 1.389f, T_MUTED);
-    ((text_fn)FN_LABEL_SET_TEXT)((void *)s->labels[LBL_HDR_TITLE], ht);
-
     char *hc = (char *)s->texts[LBL_HDR_COUNT];
-    int cp = 0;
-    if (s->cursor == 0) {
-        str_append(hc, 0, 48, "STOCK");
+    if (s->view_mode == MODE_TUNE) {
+        (void)utf8_copy_bounded(ht, 0, 48, (const char *)s->look_names[active_slot], 28);
+        int cp = uint_append(hc, 0, 48, (uint32_t)(s->tune_idx + 1), 0);
+        str_append(hc, cp, 48, "/6");
+    } else if (s->view_mode == MODE_PACKS) {
+        str_append(ht, 0, 48, "SD /ZVC/ 导入");
+        int cp = uint_append(hc, 0, 48, (uint32_t)(s->pack_cursor + 1), 0);
+        cp = str_append(hc, cp, 48, "/");
+        uint_append(hc, cp, 48, (uint32_t)(1 + s->sd.pack_count), 0);
     } else {
-        cp = uint_append(hc, cp, 48, (uint32_t)s->cursor, 1);
-        cp = str_append(hc, cp, 48, "/18");
+        str_append(ht, 0, 48, s->custom_pack ? "SD 滤镜包" : "创意滤镜");
+        if (s->cursor == 0) {
+            str_append(hc, 0, 48, "原厂");
+        } else {
+            int cp = uint_append(hc, 0, 48, (uint32_t)s->cursor, 1);
+            cp = str_append(hc, cp, 48, "/");
+            uint_append(hc, cp, 48, (uint32_t)s->active_count, 0);
+        }
     }
-    place_label_scaled((void *)s->labels[LBL_HDR_COUNT], 548, 26, 68, 24, 0.76f, 1.316f, accent);
+    place_label_scaled((void *)s->labels[LBL_HDR_TITLE], 408, 26, 162, 24, 0.72f, 1.389f,
+                       s->view_mode == MODE_TUNE ? T_WHITE : T_MUTED);
+    ((text_fn)FN_LABEL_SET_TEXT)((void *)s->labels[LBL_HDR_TITLE], ht);
+    place_label_scaled((void *)s->labels[LBL_HDR_COUNT], 572, 26, 44, 24, 0.74f, 1.351f, accent);
     ((text_fn)FN_LABEL_SET_TEXT)((void *)s->labels[LBL_HDR_COUNT], hc);
 
-    /* ---- 3. 3 Family Quick-Tabs (ZV / FILM / GR) ---- */
-    static const char tab_names[3][8] = {"ZV", "FILM", "GR"};
+    /* ---- 3. Unified 3 Top Mode Tabs: [滤镜] | [微调] | [导入] ---- */
+    static const char tab_names[3][8] = {"滤镜", "微调", "导入"};
     const int tx[3] = {408, 479, 550};
     for (int t = 0; t < 3; t++) {
         int hit = HIT_TAB_BASE + t;
-        int active = (cur_fam == t);
+        int active = (s->view_mode == t);
         const unsigned char *bg = (s->pressed_hit == hit) ? C_TAB_PRESS
                                                           : (active ? C_TAB_ACTIVE : C_TAB_IDLE);
-        const unsigned char *eg = active ? lp_family_accent(t) : C_TAB_EDGE;
+        const unsigned char *eg = active ? accent : C_TAB_EDGE;
+        const unsigned char *tc = active ? T_WHITE : T_MUTED;
         place_panel((void *)s->panels[PNL_TAB0 + t], tx[t], 56, 66, 28);
         style_panel((void *)s->panels[PNL_TAB0 + t], bg, eg, 1.0f);
 
         char *tt = (char *)s->texts[LBL_TAB0 + t];
         str_append(tt, 0, 48, tab_names[t]);
         place_label_scaled((void *)s->labels[LBL_TAB0 + t], tx[t], 57, 66, 22,
-                           0.74f, 1.351f, active ? T_WHITE : T_MUTED);
+                           0.74f, 1.351f, tc);
         ((text_fn)FN_LABEL_SET_TEXT)((void *)s->labels[LBL_TAB0 + t], tt);
     }
 
     place_panel((void *)s->panels[PNL_DIV_TOP], 408, 92, 208, 1);
     style_panel((void *)s->panels[PNL_DIV_TOP], C_DIV, C_TRANSPARENT, 0.0f);
+}
 
-    /* ---- 4. 5-Row Rolling LUT Viewport ---- */
+__attribute__((noinline))
+static void lp_draw_rows(volatile struct lp_state *s, int32_t active_slot,
+                         const unsigned char *accent) {
+    const volatile struct lp_slot_adj *act_adj = &s->slot_adj[active_slot];
+    static const char param_names[LP_NUM_PARAMS][12] = {
+        "对比度", "高光", "阴影", "褪色", "饱和度", "强度"
+    };
+    int total_looks = lp_total_items(s);
+    int total_packs = 1 + s->sd.pack_count;
+
     for (int r = 0; r < LP_ROWS; r++) {
-        int item = s->scroll_top + r;
         int y = 100 + r * 47;
-        int is_focus = (item == s->cursor);
-        int is_applied = (!s->ab_orig && item == s->sel && item > 0);
-        int item_fam = lp_slot_family(item);
-        const unsigned char *fam_col = lp_family_accent(item_fam);
+        int is_focus = 0;
+        int is_applied = 0;
+        const unsigned char *fam_col = accent;
+        char *rt = (char *)s->texts[LBL_ROW0 + r];
+
+        if (s->view_mode == MODE_TUNE) {
+            int pidx = s->tune_scroll + r;
+            is_focus = (pidx == s->tune_idx);
+            is_applied = (pidx >= 0 && pidx < LP_NUM_PARAMS && lp_param_is_mod(act_adj, pidx));
+            if (pidx >= 0 && pidx < LP_NUM_PARAMS) {
+                char vbuf[10];
+                int vp = lp_format_param_val(vbuf, 0, 10, act_adj, pidx);
+                int rp = str_append(rt, 0, 48, param_names[pidx]);
+                int vcols = utf8_visual_cols(rt);
+                int pad = 16 - vcols - vp;
+                if (pad < 2) pad = 2;
+                while (pad-- > 0 && rp < 46) rt[rp++] = ' ';
+                rt[rp] = '\0';
+                str_append(rt, rp, 48, vbuf);
+            } else {
+                rt[0] = '\0';
+            }
+        } else if (s->view_mode == MODE_PACKS) {
+            int idx = s->pack_scroll + r;
+            is_focus = (idx == s->pack_cursor);
+            is_applied = (idx == s->pack_applied_idx);
+            int rp = 0;
+            if (idx == 0) {
+                rp = str_append(rt, 0, 48, "00  内置 18款默认包");
+                (void)rp;
+            } else if (idx > 0 && idx < total_packs) {
+                rp = uint_append(rt, rp, 48, (uint32_t)idx, 1);
+                rp = str_append(rt, rp, 48, "  ");
+                (void)utf8_copy_bounded(rt, rp, 48, (const char *)s->sd.packs[idx - 1].name, 26);
+            } else {
+                rt[0] = '\0';
+            }
+        } else {
+            int item = s->scroll_top + r;
+            is_focus = (item == s->cursor);
+            is_applied = (!s->ab_orig && item == s->sel && item > 0);
+            fam_col = lp_family_accent(lp_slot_family(s, item));
+            int rp = 0;
+            if (item >= 0 && item < total_looks) {
+                rp = uint_append(rt, rp, 48, (uint32_t)item, 1);
+                rp = str_append(rt, rp, 48, "  ");
+                rp = utf8_copy_bounded(rt, rp, 48, (const char *)s->look_names[item], 24);
+                if (item > 0 && lp_adj_is_tone_mod(&s->slot_adj[item])) {
+                    str_append(rt, rp, 48, " *");
+                }
+            } else {
+                rt[0] = '\0';
+            }
+        }
 
         const unsigned char *rbg = C_ROW_IDLE;
         const unsigned char *redge = C_ROW_EDGE;
@@ -633,7 +981,7 @@ static void lp_draw(volatile struct lp_state *s) {
             redge = fam_col;
         } else if (is_applied) {
             rbg = C_ROW_ACTIVE;
-            redge = fam_col;
+            redge = (s->view_mode == MODE_LOOKS) ? fam_col : T_AMBER;
         }
 
         place_panel((void *)s->panels[PNL_ROW0 + r], 408, y, 208, 42);
@@ -642,71 +990,164 @@ static void lp_draw(volatile struct lp_state *s) {
         style_panel((void *)s->panels[PNL_RACC0 + r],
                     (is_focus || is_applied) ? fam_col : C_MUTED_BAR, C_TRANSPARENT, 0.0f);
 
-        char *rt = (char *)s->texts[LBL_ROW0 + r];
-        int rp = 0;
-        if (item >= 0 && item < LP_TOTAL_ITEMS) {
-            rp = uint_append(rt, rp, 48, (uint32_t)item, 1);
-            rp = str_append(rt, rp, 48, "  ");
-            rp = str_append(rt, rp, 48, lp_short_names[item]);
-        } else {
-            rt[0] = '\0';
-        }
         place_label_scaled((void *)s->labels[LBL_ROW0 + r], 420, y + 6, 190, 28,
-                           0.86f, 1.163f, is_focus ? T_WHITE : (is_applied ? T_AMBER : T_SOFT));
+                           0.84f, 1.190f, is_focus ? T_WHITE : (is_applied ? T_AMBER : T_SOFT));
         ((text_fn)FN_LABEL_SET_TEXT)((void *)s->labels[LBL_ROW0 + r], rt);
     }
 
     place_panel((void *)s->panels[PNL_DIV_BOT], 408, 340, 208, 1);
     style_panel((void *)s->panels[PNL_DIV_BOT], C_DIV, C_TRANSPARENT, 0.0f);
+}
 
-    /* ---- 5. Real-Time Strength Control Bar (10%..100%) ---- */
+__attribute__((noinline))
+static void lp_draw_slider_and_dock(volatile struct lp_state *s, int32_t eff_slot,
+                                    int32_t active_slot, const unsigned char *accent) {
+    const volatile struct lp_slot_adj *act_adj = &s->slot_adj[active_slot];
+    static const uint16_t STR_W[11]     = {0, 13, 26, 38, 51, 64, 77, 90, 102, 115, 128};
+    static const uint16_t FADE_W[10]    = {0, 14, 28, 43, 57, 71, 85, 100, 114, 128};
+    static const uint16_t BIPOLAR_W[10] = {0, 7, 14, 21, 28, 36, 43, 50, 57, 64};
+    static const char param_names[LP_NUM_PARAMS][12] = {
+        "对比度", "高光", "阴影", "褪色", "饱和度", "强度"
+    };
+
+    /* ---- 5. Real-Time Slider / Status Bar ---- */
+    int active_param = (s->view_mode == MODE_TUNE) ? s->tune_idx : PAR_STRENGTH;
     char *sv = (char *)s->texts[LBL_STR_VAL];
-    int sp = str_append(sv, 0, 48, "STRENGTH  ");
-    sp = uint_append(sv, sp, 48, (uint32_t)(s->strength10 * 10), 0);
-    str_append(sv, sp, 48, "%");
-    place_label_scaled((void *)s->labels[LBL_STR_VAL], 448, 348, 128, 22,
-                       0.72f, 1.389f, eff_slot > 0 ? T_WHITE : T_MUTED);
-    ((text_fn)FN_LABEL_SET_TEXT)((void *)s->labels[LBL_STR_VAL], sv);
+    if (s->view_mode == MODE_PACKS) {
+        if (s->pack_banner[0]) {
+            (void)utf8_copy_bounded(sv, 0, 48, (const char *)s->pack_banner, 35);
+        } else if (s->sd.pack_count > 0) {
+            int sp = str_append(sv, 0, 48, "SD /ZVC/ 共 ");
+            sp = uint_append(sv, sp, 48, (uint32_t)s->sd.pack_count, 0);
+            str_append(sv, sp, 48, " 包");
+        } else {
+            int sp = str_append(sv, 0, 48, "无包 ");
+            hex8_append(sv, sp, 48, s->sd.diag_code);
+        }
+        place_label_scaled((void *)s->labels[LBL_STR_VAL], 446, 348, 132, 22, 0.72f, 1.389f, T_SOFT);
+        ((text_fn)FN_LABEL_SET_TEXT)((void *)s->labels[LBL_STR_VAL], sv);
 
-    place_panel((void *)s->panels[PNL_STR_TRACK], 448, 376, 128, 6);
-    style_panel((void *)s->panels[PNL_STR_TRACK], C_TRACK, C_TRANSPARENT, 0.0f);
-    int fw = (eff_slot > 0) ? (int)STR_W[s->strength10] : 0;
-    place_panel((void *)s->panels[PNL_STR_FILL], 448, 376, fw > 0 ? fw : 1, 6);
-    style_panel((void *)s->panels[PNL_STR_FILL], fw > 0 ? accent : C_TRACK, C_TRANSPARENT, 0.0f);
+        place_panel((void *)s->panels[PNL_STR_TRACK], 448, 376, 128, 6);
+        style_panel((void *)s->panels[PNL_STR_TRACK], C_TRACK, C_TRANSPARENT, 0.0f);
+        place_panel((void *)s->panels[PNL_STR_FILL], 448, 376, 1, 6);
+        style_panel((void *)s->panels[PNL_STR_FILL], C_TRACK, C_TRANSPARENT, 0.0f);
+    } else {
+        int sp = str_append(sv, 0, 48, param_names[active_param]);
+        sp = str_append(sv, sp, 48, "  ");
+        if (s->view_mode == MODE_TUNE) {
+            (void)lp_format_param_val(sv, sp, 48, act_adj, active_param);
+        } else {
+            sp = uint_append(sv, sp, 48, (uint32_t)(s->strength10 * 10), 0);
+            str_append(sv, sp, 48, "%");
+        }
+        place_label_scaled((void *)s->labels[LBL_STR_VAL], 448, 348, 128, 22, 0.72f, 1.389f,
+                           (eff_slot > 0 || s->view_mode == MODE_TUNE) ? T_WHITE : T_MUTED);
+        ((text_fn)FN_LABEL_SET_TEXT)((void *)s->labels[LBL_STR_VAL], sv);
+
+        place_panel((void *)s->panels[PNL_STR_TRACK], 448, 376, 128, 6);
+        style_panel((void *)s->panels[PNL_STR_TRACK], C_TRACK, C_TRANSPARENT, 0.0f);
+        if (active_param == PAR_STRENGTH) {
+            int st_val = (s->view_mode == MODE_TUNE) ? (int)act_adj->strength10 : s->strength10;
+            int fw = (eff_slot > 0) ? (int)STR_W[clamp_i32(st_val, 0, 10)] : 0;
+            place_panel((void *)s->panels[PNL_STR_FILL], 448, 376, fw > 0 ? fw : 1, 6);
+            style_panel((void *)s->panels[PNL_STR_FILL], fw > 0 ? accent : C_TRACK, C_TRANSPARENT, 0.0f);
+        } else if (active_param == PAR_FADE) {
+            int fw = (int)FADE_W[clamp_i32((int32_t)act_adj->fade, 0, 9)];
+            const unsigned char *fc = s->ab_orig ? C_MUTED_BAR : accent;
+            place_panel((void *)s->panels[PNL_STR_FILL], 448, 376, fw > 0 ? fw : 1, 6);
+            style_panel((void *)s->panels[PNL_STR_FILL], fw > 0 ? fc : C_TRACK, C_TRANSPARENT, 0.0f);
+        } else {
+            int32_t val = 0;
+            if (active_param == PAR_CONTRAST)        val = (int32_t)act_adj->contrast;
+            else if (active_param == PAR_HIGHLIGHT)  val = (int32_t)act_adj->highlight;
+            else if (active_param == PAR_SHADOW)     val = (int32_t)act_adj->shadow;
+            else                                     val = (int32_t)act_adj->saturation;
+            val = clamp_i32(val, -9, 9);
+            const unsigned char *fc = s->ab_orig ? C_MUTED_BAR : accent;
+            if (val > 0) {
+                int fw = (int)BIPOLAR_W[val];
+                place_panel((void *)s->panels[PNL_STR_FILL], 512, 376, fw, 6);
+                style_panel((void *)s->panels[PNL_STR_FILL], fc, C_TRANSPARENT, 0.0f);
+            } else if (val < 0) {
+                int fw = (int)BIPOLAR_W[-val];
+                place_panel((void *)s->panels[PNL_STR_FILL], 512 - fw, 376, fw, 6);
+                style_panel((void *)s->panels[PNL_STR_FILL], fc, C_TRANSPARENT, 0.0f);
+            } else {
+                place_panel((void *)s->panels[PNL_STR_FILL], 511, 375, 2, 8);
+                style_panel((void *)s->panels[PNL_STR_FILL], T_SOFT, C_TRANSPARENT, 0.0f);
+            }
+        }
+    }
 
     /* [-] and [+] compact touch pills */
     place_panel((void *)s->panels[PNL_STR_MINUS], 408, 352, 32, 34);
     style_panel((void *)s->panels[PNL_STR_MINUS],
                 s->pressed_hit == HIT_STR_MINUS ? C_PILL_PRESS : C_PILL_BG, C_PILL_EDGE, 1.0f);
-    str_append((char *)s->texts[LBL_STR_MINUS], 0, 48, "-");
+    str_append((char *)s->texts[LBL_STR_MINUS], 0, 48, s->view_mode == MODE_PACKS ? "<" : "-");
     place_label_scaled((void *)s->labels[LBL_STR_MINUS], 408, 354, 32, 26, 0.90f, 1.111f, T_WHITE);
     ((text_fn)FN_LABEL_SET_TEXT)((void *)s->labels[LBL_STR_MINUS], (char *)s->texts[LBL_STR_MINUS]);
 
     place_panel((void *)s->panels[PNL_STR_PLUS], 584, 352, 32, 34);
     style_panel((void *)s->panels[PNL_STR_PLUS],
                 s->pressed_hit == HIT_STR_PLUS ? C_PILL_PRESS : C_PILL_BG, C_PILL_EDGE, 1.0f);
-    str_append((char *)s->texts[LBL_STR_PLUS], 0, 48, "+");
+    str_append((char *)s->texts[LBL_STR_PLUS], 0, 48, s->view_mode == MODE_PACKS ? ">" : "+");
     place_label_scaled((void *)s->labels[LBL_STR_PLUS], 584, 354, 32, 26, 0.90f, 1.111f, T_WHITE);
     ((text_fn)FN_LABEL_SET_TEXT)((void *)s->labels[LBL_STR_PLUS], (char *)s->texts[LBL_STR_PLUS]);
 
-    /* ---- 6. Bottom Action Dock: [A/B] & [Done] ---- */
+    /* ---- 6. Bottom 3-Button Action Dock ---- */
+    int slot_mod = lp_adj_is_any_mod(act_adj);
+    const unsigned char *md_bg = (s->pressed_hit == HIT_ACT_MODE) ? C_PILL_PRESS : C_PILL_BG;
+    const unsigned char *md_ed = C_PILL_EDGE;
+    const unsigned char *md_tc = T_WHITE;
+    const char *md_lbl = "分组";
+    if (s->view_mode == MODE_TUNE) {
+        md_lbl = "重置";
+        if (slot_mod) { md_ed = T_AMBER; md_tc = T_AMBER; }
+    } else if (s->view_mode == MODE_PACKS) {
+        md_lbl = "刷新";
+    }
+    place_panel((void *)s->panels[PNL_ACT_MODE], 408, 404, 66, 40);
+    style_panel((void *)s->panels[PNL_ACT_MODE], md_bg, md_ed, 1.0f);
+    str_append((char *)s->texts[LBL_ACT_MODE], 0, 48, md_lbl);
+    place_label_scaled((void *)s->labels[LBL_ACT_MODE], 408, 409, 66, 26, 0.78f, 1.282f, md_tc);
+    ((text_fn)FN_LABEL_SET_TEXT)((void *)s->labels[LBL_ACT_MODE], (char *)s->texts[LBL_ACT_MODE]);
+
     const unsigned char *ab_bg = (s->pressed_hit == HIT_ACT_AB)
                                      ? C_PILL_PRESS
-                                     : (s->ab_orig ? C_PILL_AB_ON : C_PILL_BG);
-    const unsigned char *ab_ed = s->ab_orig ? T_AMBER : C_PILL_EDGE;
-    place_panel((void *)s->panels[PNL_ACT_AB], 408, 404, 100, 40);
+                                     : ((s->view_mode != MODE_PACKS && s->ab_orig) ? C_PILL_AB_ON : C_PILL_BG);
+    const unsigned char *ab_ed = (s->view_mode == MODE_PACKS) ? accent : (s->ab_orig ? T_AMBER : C_PILL_EDGE);
+    const unsigned char *ab_tc = (s->view_mode != MODE_PACKS && s->ab_orig) ? T_AMBER : T_WHITE;
+    const char *ab_lbl = (s->view_mode == MODE_PACKS) ? "载入" : (s->ab_orig ? "对比中" : "原片");
+    place_panel((void *)s->panels[PNL_ACT_AB], 480, 404, 64, 40);
     style_panel((void *)s->panels[PNL_ACT_AB], ab_bg, ab_ed, 1.0f);
-    str_append((char *)s->texts[LBL_ACT_AB], 0, 48, s->ab_orig ? "A/B: Orig" : "A/B: Look");
-    place_label_scaled((void *)s->labels[LBL_ACT_AB], 408, 409, 100, 26,
-                       0.78f, 1.282f, s->ab_orig ? T_AMBER : T_WHITE);
+    str_append((char *)s->texts[LBL_ACT_AB], 0, 48, ab_lbl);
+    place_label_scaled((void *)s->labels[LBL_ACT_AB], 480, 409, 64, 26, 0.78f, 1.282f, ab_tc);
     ((text_fn)FN_LABEL_SET_TEXT)((void *)s->labels[LBL_ACT_AB], (char *)s->texts[LBL_ACT_AB]);
 
-    place_panel((void *)s->panels[PNL_ACT_DONE], 516, 404, 100, 40);
+    place_panel((void *)s->panels[PNL_ACT_DONE], 550, 404, 66, 40);
     style_panel((void *)s->panels[PNL_ACT_DONE],
                 s->pressed_hit == HIT_ACT_DONE ? C_PILL_PRESS : C_PILL_BG, accent, 1.0f);
-    str_append((char *)s->texts[LBL_ACT_DONE], 0, 48, "Done");
-    place_label_scaled((void *)s->labels[LBL_ACT_DONE], 516, 409, 100, 26, 0.80f, 1.250f, T_WHITE);
+    str_append((char *)s->texts[LBL_ACT_DONE], 0, 48, "完成");
+    place_label_scaled((void *)s->labels[LBL_ACT_DONE], 550, 409, 66, 26, 0.80f, 1.250f, T_WHITE);
     ((text_fn)FN_LABEL_SET_TEXT)((void *)s->labels[LBL_ACT_DONE], (char *)s->texts[LBL_ACT_DONE]);
+}
+
+static void lp_draw(volatile struct lp_state *s) {
+    lp_sync_active_strength(s);
+    lp_update_status_text(s);
+    if (!s->attached || !s->layer) return;
+    s->dirty = 0u;
+
+    int32_t eff_slot = s->ab_orig ? 0 : s->sel;
+    int32_t active_slot = (s->sel > 0 && s->sel <= s->active_count)
+                              ? s->sel
+                              : ((s->last_sel > 0 && s->last_sel <= s->active_count) ? s->last_sel : 1);
+    int cur_fam = lp_slot_family(s, s->view_mode == MODE_TUNE ? active_slot : s->cursor);
+    const unsigned char *accent = lp_family_accent(cur_fam);
+
+    lp_draw_badge_and_tabs(s, eff_slot, active_slot, accent);
+    lp_draw_rows(s, active_slot, accent);
+    lp_draw_slider_and_dock(s, eff_slot, active_slot, accent);
 }
 
 static void lp_show(volatile struct lp_state *s, int active) {
@@ -721,6 +1162,8 @@ static void lp_show(volatile struct lp_state *s, int active) {
         s->touch_cancelled = 0;
         s->hold_released = 0u;
         lp_sync_scroll(s);
+        lp_sync_tune_scroll(s);
+        lp_sync_pack_scroll(s);
         lp_draw(s);
         ((unary_fn)FN_LAYER_MOVE_LAST)(s->layer);
         ((bool_fn)FN_LAYER_SET_ACTIVE)(s->layer, 1);
@@ -729,6 +1172,8 @@ static void lp_show(volatile struct lp_state *s, int active) {
             s->ab_orig = 0;
             (void)zvc_apply_slot(s, s->sel);
         }
+        s->view_mode = MODE_LOOKS;
+        lp_sync_active_strength(s);
         lp_update_status_text(s);
         s->visible = 0;
         s->pressed_hit = HIT_NONE;
@@ -738,30 +1183,100 @@ static void lp_show(volatile struct lp_state *s, int active) {
 }
 
 static void lp_select_slot_live(volatile struct lp_state *s, int32_t slot) {
-    if (slot < 0) slot = LP_TOTAL_ITEMS - 1;
-    if (slot >= LP_TOTAL_ITEMS) slot = 0;
+    int total = lp_total_items(s);
+    if (slot < 0) slot = total - 1;
+    if (slot >= total) slot = 0;
     s->cursor = slot;
     s->ab_orig = 0;
     s->sel = slot;
     if (slot > 0) s->last_sel = slot;
+    lp_sync_active_strength(s);
     lp_sync_scroll(s);
     (void)zvc_apply_slot(s, s->sel);
     lp_draw(s);
 }
 
-static void lp_adjust_strength(volatile struct lp_state *s, int delta) {
+static void lp_enter_tune(volatile struct lp_state *s) {
+    if (s->sel == 0) {
+        int32_t wake = (s->last_sel > 0 && s->last_sel <= s->active_count) ? s->last_sel : 1;
+        s->sel = s->cursor = s->last_sel = wake;
+        lp_sync_scroll(s);
+    }
+    s->ab_orig = 0;
+    s->view_mode = MODE_TUNE;
+    s->tune_idx = clamp_i32(s->tune_idx, 0, LP_NUM_PARAMS - 1);
+    lp_sync_tune_scroll(s);
+    lp_sync_active_strength(s);
+    (void)zvc_apply_slot(s, s->sel);
+    lp_draw(s);
+}
+
+static void lp_enter_packs(volatile struct lp_state *s) {
+    s->view_mode = MODE_PACKS;
+    s->pack_banner[0] = '\0';
+    (void)zvc_sd_scan((struct zvc_sd_ctx *)&s->sd);
+    lp_log("sd_scan", s->sd.diag_code);
+    if (s->pack_cursor > s->sd.pack_count) s->pack_cursor = s->sd.pack_count;
+    if (s->pack_applied_idx > s->sd.pack_count) s->pack_applied_idx = 0;
+    lp_sync_pack_scroll(s);
+    lp_draw(s);
+}
+
+static void lp_set_param_value(volatile struct lp_state *s, int param_idx, int32_t value) {
     if (s->ab_orig) {
         s->ab_orig = 0;
         if (s->sel == 0 && s->last_sel > 0) s->sel = s->cursor = s->last_sel;
-    } else if (s->sel == 0 && delta > 0 && s->last_sel > 0) {
-        /* Pressing RIGHT while on Stock wakes up the remembered LUT. */
+    } else if (s->sel == 0) {
+        if (s->last_sel <= 0 || s->last_sel > s->active_count) return;
         s->sel = s->cursor = s->last_sel;
         lp_sync_scroll(s);
     }
-    int32_t ns = s->strength10 + delta;
-    if (ns < 1) ns = 1;
-    if (ns > 10) ns = 10;
-    s->strength10 = ns;
+    volatile struct lp_slot_adj *a = &s->slot_adj[s->sel];
+    if (param_idx == PAR_CONTRAST)        a->contrast = (int8_t)clamp_i32(value, -9, 9);
+    else if (param_idx == PAR_HIGHLIGHT)  a->highlight = (int8_t)clamp_i32(value, -9, 9);
+    else if (param_idx == PAR_SHADOW)     a->shadow = (int8_t)clamp_i32(value, -9, 9);
+    else if (param_idx == PAR_FADE)       a->fade = (uint8_t)clamp_i32(value, 0, 9);
+    else if (param_idx == PAR_SATURATION) a->saturation = (int8_t)clamp_i32(value, -9, 9);
+    else                                  a->strength10 = (uint8_t)clamp_i32(value, 1, 10);
+    lp_sync_active_strength(s);
+    (void)zvc_apply_slot(s, s->sel);
+    lp_draw(s);
+}
+
+static void lp_adjust_param(volatile struct lp_state *s, int param_idx, int delta) {
+    if (s->ab_orig) {
+        s->ab_orig = 0;
+        if (s->sel == 0 && s->last_sel > 0) s->sel = s->cursor = s->last_sel;
+    } else if (s->sel == 0) {
+        if ((param_idx == PAR_STRENGTH && delta <= 0) || s->last_sel <= 0 || s->last_sel > s->active_count) {
+            int32_t ns = clamp_i32(s->strength10 + delta, 1, 10);
+            s->strength10 = ns;
+            (void)zvc_apply_slot(s, 0);
+            lp_draw(s);
+            return;
+        }
+        s->sel = s->cursor = s->last_sel;
+        lp_sync_scroll(s);
+    }
+    const volatile struct lp_slot_adj *a = &s->slot_adj[s->sel];
+    int32_t cur = 0;
+    if (param_idx == PAR_CONTRAST)        cur = (int32_t)a->contrast;
+    else if (param_idx == PAR_HIGHLIGHT)  cur = (int32_t)a->highlight;
+    else if (param_idx == PAR_SHADOW)     cur = (int32_t)a->shadow;
+    else if (param_idx == PAR_FADE)       cur = (int32_t)a->fade;
+    else if (param_idx == PAR_SATURATION) cur = (int32_t)a->saturation;
+    else                                  cur = (int32_t)a->strength10;
+    lp_set_param_value(s, param_idx, cur + delta);
+}
+
+static void lp_reset_current_slot(volatile struct lp_state *s) {
+    int32_t target = (s->sel > 0 && s->sel <= s->active_count)
+                         ? s->sel
+                         : ((s->last_sel > 0 && s->last_sel <= s->active_count) ? s->last_sel : 1);
+    s->ab_orig = 0;
+    s->sel = s->cursor = target;
+    lp_reset_adj(&s->slot_adj[target]);
+    lp_sync_active_strength(s);
     (void)zvc_apply_slot(s, s->sel);
     lp_draw(s);
 }
@@ -776,6 +1291,108 @@ static void lp_toggle_ab(volatile struct lp_state *s) {
         s->ab_orig = 1;
         (void)zvc_apply_slot(s, 0);
     }
+    lp_draw(s);
+}
+
+static void lp_cycle_family(volatile struct lp_state *s) {
+    if (!s->custom_pack && s->active_count >= 17) {
+        if (s->cursor >= 1 && s->cursor <= 8) lp_select_slot_live(s, 9);
+        else if (s->cursor >= 9 && s->cursor <= 16) lp_select_slot_live(s, 17);
+        else lp_select_slot_live(s, 1);
+    } else {
+        lp_select_slot_live(s, s->cursor == 0 ? 1 : 0);
+    }
+}
+
+__attribute__((noinline))
+static void lp_import_pack(volatile struct lp_state *s, int32_t pack_idx) {
+    if (pack_idx <= 0) {
+        int32_t rc = lp_hot_swap_catalog(s, 0, ZVC_LOOK_COUNT, ZVC_CATALOG_DIGEST);
+        if (rc != 0) {
+            str_append((char *)s->pack_banner, 0, 36, rc == -12 ? "切换次数已满" : "恢复默认失败");
+            lp_log("pack_rst_err", (uint32_t)rc);
+            lp_draw(s);
+            return;
+        }
+        s->catalog_ready = 1;
+        s->cur_digest = ZVC_CATALOG_DIGEST;
+        s->active_count = (int32_t)ZVC_LOOK_COUNT;
+        s->custom_pack = 0;
+        s->pack_applied_idx = 0;
+        lp_load_builtin_names(s);
+        lp_reset_all_adj(s);
+        s->ab_orig = 0;
+        s->sel = s->cursor = 0;
+        s->last_sel = 1;
+        s->scroll_top = 0;
+        s->last_apply_rc = 0;
+        s->view_mode = MODE_LOOKS;
+        str_append((char *)s->pack_banner, 0, 36, "已恢复默认 18 款");
+        lp_log("pack_builtin", 18u);
+        lp_draw(s);
+        return;
+    }
+
+    if (pack_idx > s->sd.pack_count) return;
+    uint8_t *buf = (uint8_t *)zsd_mmap_anon(65536u);
+    if (!buf) {
+        str_append((char *)s->pack_banner, 0, 36, "内存不足");
+        lp_draw(s);
+        return;
+    }
+    uint32_t blen = 0u, cnt = 0u, fcrc = 0u;
+    int rrc = zvc_sd_read_pack((struct zvc_sd_ctx *)&s->sd, pack_idx - 1,
+                               buf, ZVC_BUNDLE_MAX_BYTES, &blen);
+    if (rrc != 0) {
+        zsd_munmap_anon(buf, 65536u);
+        str_append((char *)s->pack_banner, 0, 36, "SD 读取失败");
+        lp_log("pack_rd_err", (uint32_t)rrc);
+        lp_draw(s);
+        return;
+    }
+    int vrc = zvc_bundle_validate(buf, blen, &cnt, &fcrc);
+    if (vrc != 0) {
+        zsd_munmap_anon(buf, 65536u);
+        str_append((char *)s->pack_banner, 0, 36,
+                   (vrc == ZSD_ERR_CRC_FILE || vrc == ZSD_ERR_CRC_REC) ? "校验失败: CRC" : "包格式无效");
+        lp_log("pack_val_err", (uint32_t)vrc);
+        lp_draw(s);
+        return;
+    }
+    int32_t hrc = lp_hot_swap_catalog(s, buf, cnt, fcrc);
+    if (hrc != 0) {
+        zsd_munmap_anon(buf, 65536u);
+        str_append((char *)s->pack_banner, 0, 36, hrc == -12 ? "切换次数已满" : "内核加载失败");
+        lp_log("pack_swp_err", (uint32_t)hrc);
+        lp_draw(s);
+        return;
+    }
+
+    (void)utf8_copy_bounded((char *)s->look_names[0], 0, 32, "关闭 (原厂)", 31);
+    for (uint32_t i = 0u; i < cnt; i++) {
+        const uint8_t *rec = buf + ZVC_BUNDLE_HDR_BYTES + i * ZVC_BUNDLE_REC_BYTES;
+        const char *rname = (const char *)(rec + 32u);
+        if (!rname[0]) rname = (const char *)rec;
+        (void)utf8_copy_bounded((char *)s->look_names[i + 1u], 0, 32, rname, 31);
+    }
+    zsd_munmap_anon(buf, 65536u);
+
+    s->catalog_ready = 1;
+    s->cur_digest = fcrc;
+    s->active_count = (int32_t)cnt;
+    s->custom_pack = 1;
+    s->pack_applied_idx = pack_idx;
+    lp_reset_all_adj(s);
+    s->ab_orig = 0;
+    s->sel = s->cursor = 0;
+    s->last_sel = 1;
+    s->scroll_top = 0;
+    s->last_apply_rc = 0;
+    s->view_mode = MODE_LOOKS;
+    int bp = str_append((char *)s->pack_banner, 0, 36, "已导入 ");
+    bp = uint_append((char *)s->pack_banner, bp, 36, cnt, 0);
+    str_append((char *)s->pack_banner, bp, 36, " 款滤镜");
+    lp_log("pack_ok", (cnt << 16) | (fcrc & 0xffffu));
     lp_draw(s);
 }
 
@@ -795,11 +1412,13 @@ static int lp_hit_test(int x, int y) {
     }
     if (y >= 348 && y < 392) {
         if (x >= 404 && x < 448) return HIT_STR_MINUS;
+        if (x >= 448 && x < 576) return HIT_STR_TRACK;
         if (x >= 576 && x < 622) return HIT_STR_PLUS;
     }
     if (y >= 400 && y < 448) {
-        if (x >= 404 && x < 512) return HIT_ACT_AB;
-        if (x >= 514 && x < 622) return HIT_ACT_DONE;
+        if (x >= 404 && x < 476) return HIT_ACT_MODE;
+        if (x >= 477 && x < 547) return HIT_ACT_AB;
+        if (x >= 547 && x < 622) return HIT_ACT_DONE;
     }
     return HIT_NONE;
 }
@@ -809,17 +1428,95 @@ static void lp_activate_hit(volatile struct lp_state *s, int hit) {
         lp_show(s, 0);
         return;
     }
-    if (hit >= HIT_ROW_BASE && hit < HIT_ROW_BASE + LP_ROWS) {
-        int32_t item = s->scroll_top + (hit - HIT_ROW_BASE);
-        if (item >= 0 && item < LP_TOTAL_ITEMS) lp_select_slot_live(s, item);
+    if (hit == HIT_TAB_BASE + 0) {
+        s->view_mode = MODE_LOOKS;
+        lp_sync_scroll(s);
+        lp_draw(s);
         return;
     }
-    if (hit == HIT_TAB_BASE + 0) { lp_select_slot_live(s, 1); return; }  /* ZV */
-    if (hit == HIT_TAB_BASE + 1) { lp_select_slot_live(s, 9); return; }  /* FILM */
-    if (hit == HIT_TAB_BASE + 2) { lp_select_slot_live(s, 17); return; } /* GR */
-    if (hit == HIT_STR_MINUS) { lp_adjust_strength(s, -1); return; }
-    if (hit == HIT_STR_PLUS) { lp_adjust_strength(s, 1); return; }
-    if (hit == HIT_ACT_AB) { lp_toggle_ab(s); return; }
+    if (hit == HIT_TAB_BASE + 1) {
+        lp_enter_tune(s);
+        return;
+    }
+    if (hit == HIT_TAB_BASE + 2) {
+        lp_enter_packs(s);
+        return;
+    }
+
+    if (s->view_mode == MODE_PACKS) {
+        int total_packs = 1 + s->sd.pack_count;
+        if (hit == HIT_ACT_MODE) {
+            lp_enter_packs(s);
+            return;
+        }
+        if (hit == HIT_ACT_AB) {
+            lp_import_pack(s, s->pack_cursor);
+            return;
+        }
+        if (hit == HIT_STR_MINUS || hit == HIT_STR_PLUS) {
+            int32_t next = s->pack_cursor + (hit == HIT_STR_PLUS ? 1 : -1);
+            if (next < 0) next = total_packs - 1;
+            if (next >= total_packs) next = 0;
+            s->pack_cursor = next;
+            lp_sync_pack_scroll(s);
+            lp_draw(s);
+            return;
+        }
+        if (hit >= HIT_ROW_BASE && hit < HIT_ROW_BASE + LP_ROWS) {
+            int32_t idx = s->pack_scroll + (hit - HIT_ROW_BASE);
+            if (idx >= 0 && idx < total_packs) {
+                if (idx == s->pack_cursor) {
+                    lp_import_pack(s, idx);
+                } else {
+                    s->pack_cursor = idx;
+                    lp_sync_pack_scroll(s);
+                    lp_draw(s);
+                }
+            }
+        }
+        return;
+    }
+
+    if (hit == HIT_ACT_AB) {
+        lp_toggle_ab(s);
+        return;
+    }
+    if (hit == HIT_ACT_MODE) {
+        if (s->view_mode == MODE_TUNE) lp_reset_current_slot(s);
+        else lp_cycle_family(s);
+        return;
+    }
+
+    int active_param = (s->view_mode == MODE_TUNE) ? s->tune_idx : PAR_STRENGTH;
+    if (hit == HIT_STR_MINUS) { lp_adjust_param(s, active_param, -1); return; }
+    if (hit == HIT_STR_PLUS)  { lp_adjust_param(s, active_param, 1); return; }
+    if (hit == HIT_STR_TRACK) {
+        int32_t dx = clamp_i32(s->touch_x - 448, 0, 127);
+        int32_t val;
+        if (active_param == PAR_STRENGTH) {
+            val = 1 + ((dx * 10) >> 7);
+        } else if (active_param == PAR_FADE) {
+            val = (dx * 10) >> 7;
+        } else {
+            val = ((dx * 19) >> 7) - 9;
+        }
+        lp_set_param_value(s, active_param, val);
+        return;
+    }
+
+    if (s->view_mode == MODE_TUNE) {
+        if (hit >= HIT_ROW_BASE && hit < HIT_ROW_BASE + LP_ROWS) {
+            int32_t pidx = s->tune_scroll + (hit - HIT_ROW_BASE);
+            if (pidx >= 0 && pidx < LP_NUM_PARAMS) {
+                s->tune_idx = pidx;
+                lp_sync_tune_scroll(s);
+                lp_draw(s);
+            }
+        }
+    } else if (hit >= HIT_ROW_BASE && hit < HIT_ROW_BASE + LP_ROWS) {
+        int32_t item = s->scroll_top + (hit - HIT_ROW_BASE);
+        if (item >= 0 && item < lp_total_items(s)) lp_select_slot_live(s, item);
+    }
 }
 
 static void lp_handle_hold(volatile struct lp_state *s, uint32_t now, int pressed) {
@@ -857,23 +1554,99 @@ static void lp_tick(void *self) {
     if (s->visible) {
         if (s->pending_close) {
             s->pending_close = 0u;
+            s->pending_menu = 0u;
+            s->pending_enter = 0u;
             s->pending_slot_delta = 0;
             s->pending_str_delta = 0;
+            s->pending_wheel_delta = 0;
             lp_show(s, 0);
             return;
+        }
+        if (s->pending_menu) {
+            s->pending_menu = 0u;
+            if (s->view_mode != MODE_LOOKS) {
+                s->view_mode = MODE_LOOKS;
+                lp_sync_scroll(s);
+                lp_draw(s);
+            } else {
+                lp_show(s, 0);
+                return;
+            }
+        }
+        if (s->pending_enter) {
+            s->pending_enter = 0u;
+            if (s->view_mode == MODE_PACKS) {
+                lp_import_pack(s, s->pack_cursor);
+            } else if (s->view_mode == MODE_TUNE) {
+                lp_enter_packs(s);
+            } else if (s->view_mode == MODE_LOOKS && s->sel > 0) {
+                lp_enter_tune(s);
+            } else {
+                lp_enter_packs(s);
+            }
         }
         int32_t sd = s->pending_slot_delta;
         if (sd != 0) {
             s->pending_slot_delta = 0;
-            int32_t next = s->cursor + sd;
-            while (next < 0) next += LP_TOTAL_ITEMS;
-            while (next >= LP_TOTAL_ITEMS) next -= LP_TOTAL_ITEMS;
-            lp_select_slot_live(s, next);
+            if (s->view_mode == MODE_TUNE) {
+                int32_t next = s->tune_idx + sd;
+                while (next < 0) next += LP_NUM_PARAMS;
+                while (next >= LP_NUM_PARAMS) next -= LP_NUM_PARAMS;
+                s->tune_idx = next;
+                lp_sync_tune_scroll(s);
+                lp_draw(s);
+            } else if (s->view_mode == MODE_PACKS) {
+                int total_packs = 1 + s->sd.pack_count;
+                int32_t next = s->pack_cursor + sd;
+                while (next < 0) next += total_packs;
+                while (next >= total_packs) next -= total_packs;
+                s->pack_cursor = next;
+                lp_sync_pack_scroll(s);
+                lp_draw(s);
+            } else {
+                int total_looks = lp_total_items(s);
+                int32_t next = s->cursor + sd;
+                while (next < 0) next += total_looks;
+                while (next >= total_looks) next -= total_looks;
+                lp_select_slot_live(s, next);
+            }
         }
         int32_t st = s->pending_str_delta;
         if (st != 0) {
             s->pending_str_delta = 0;
-            lp_adjust_strength(s, st);
+            if (s->view_mode == MODE_PACKS) {
+                if (st > 0) {
+                    lp_enter_packs(s);
+                } else {
+                    s->view_mode = MODE_LOOKS;
+                    lp_sync_scroll(s);
+                    lp_draw(s);
+                }
+            } else {
+                int active_param = (s->view_mode == MODE_TUNE) ? s->tune_idx : PAR_STRENGTH;
+                lp_adjust_param(s, active_param, st);
+            }
+        }
+        int32_t wd = s->pending_wheel_delta;
+        if (wd != 0) {
+            s->pending_wheel_delta = 0;
+            if (s->view_mode == MODE_TUNE) {
+                lp_adjust_param(s, s->tune_idx, wd);
+            } else if (s->view_mode == MODE_PACKS) {
+                int total_packs = 1 + s->sd.pack_count;
+                int32_t next = s->pack_cursor + wd;
+                while (next < 0) next += total_packs;
+                while (next >= total_packs) next -= total_packs;
+                s->pack_cursor = next;
+                lp_sync_pack_scroll(s);
+                lp_draw(s);
+            } else {
+                int total_looks = lp_total_items(s);
+                int32_t next = s->cursor + wd;
+                while (next < 0) next += total_looks;
+                while (next >= total_looks) next -= total_looks;
+                lp_select_slot_live(s, next);
+            }
         }
     }
 
@@ -903,6 +1676,7 @@ static void lp_tick(void *self) {
         if (state == 5) {
             if (s->touch_ready) {
                 int hit = (x >= 0 && x < 640 && y >= 0 && y < 480) ? lp_hit_test(x, y) : HIT_NONE;
+                s->touch_x = (int32_t)x;
                 if (!s->touching) {
                     s->touching = 1u;
                     s->touch_hit = hit;
@@ -1000,6 +1774,7 @@ static int lp_ensure_ui(volatile struct lp_state *s) {
         HALIGN_CENTER, /* LBL_STR_VAL */
         HALIGN_CENTER, /* LBL_STR_MINUS */
         HALIGN_CENTER, /* LBL_STR_PLUS */
+        HALIGN_CENTER, /* LBL_ACT_MODE */
         HALIGN_CENTER, /* LBL_ACT_AB */
         HALIGN_CENTER  /* LBL_ACT_DONE */
     };
@@ -1051,7 +1826,7 @@ uint32_t lp_event_push_hook(void *mgr, void *ev, uint32_t notify) {
                 return lp_orig_event_push(mgr, ev, notify);
             }
             if (id == KEY_MENU_PRESS) s->swallow_menu_rel = 1u;
-            s->pending_close = 1u;
+            s->pending_menu = 1u;
             return 0u;
         }
         if (id == KEY_MENU_REL) return 0u;
@@ -1075,10 +1850,20 @@ uint32_t lp_event_push_hook(void *mgr, void *ev, uint32_t notify) {
             s->pending_str_delta--;
             return 0u;
         }
+        if (id == KEY_WHEEL_CW) {
+            s->skip_first_menu = 0u;
+            s->pending_wheel_delta++;
+            return 0u;
+        }
+        if (id == KEY_WHEEL_CCW) {
+            s->skip_first_menu = 0u;
+            s->pending_wheel_delta--;
+            return 0u;
+        }
         if (id == KEY_ENTER_PRESS) {
             s->skip_first_menu = 0u;
             s->swallow_enter_rel = 1u;
-            s->pending_close = 1u;
+            s->pending_enter = 1u;
             return 0u;
         }
         if (id == KEY_UP_REL || id == KEY_DOWN_REL ||
@@ -1095,6 +1880,7 @@ int lp_life(int on) {
         if (s->magic == LP_MAGIC) {
             s->visible = 0;
             lp_teardown_ui(s);
+            lp_reset_all_adj(s);
             s->strength10 = 10;
             (void)zvc_apply_slot(s, 0);
             s->sel = 0;
@@ -1106,10 +1892,14 @@ int lp_life(int on) {
     }
 
     if (s->magic == LP_MAGIC && s->attached && s->layer) {
-        /* Fast 1-click reopen from Mods: preserve active LUT/strength and reuse existing widgets. */
+        /* Fast 1-click reopen from Mods: preserve active LUT/pack/6-axis tuning and reuse widgets. */
         s->pending_close = 0u;
+        s->pending_menu = 0u;
+        s->pending_enter = 0u;
         s->pending_slot_delta = 0;
         s->pending_str_delta = 0;
+        s->pending_wheel_delta = 0;
+        s->view_mode = MODE_LOOKS;
         s->ab_orig = 0;
         s->touching = 0u;
         s->touch_hit = HIT_NONE;
@@ -1119,6 +1909,7 @@ int lp_life(int on) {
         s->skip_first_menu = 1u;
         s->need_top_raise = 1u;
         s->cursor = s->sel;
+        lp_sync_active_strength(s);
         (void)zvc_ensure_catalog(s);
         lp_show(s, 1);
         lp_log("lp_reopen",
@@ -1135,6 +1926,11 @@ int lp_life(int on) {
                            ? s->strength10 : 10;
     s->magic = 0u;
     lp_memset((void *)s, 0, sizeof(*s));
+    lp_reset_all_adj(s);
+    lp_load_builtin_names(s);
+    s->active_count = (int32_t)ZVC_LOOK_COUNT;
+    s->cur_digest = ZVC_CATALOG_DIGEST;
+    if (prev_sel > 0) s->slot_adj[prev_sel].strength10 = (uint8_t)prev_str;
     s->cursor = prev_sel;
     s->sel = prev_sel;
     s->last_sel = prev_last;

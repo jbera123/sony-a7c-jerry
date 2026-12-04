@@ -53,7 +53,8 @@ python3 "$ROOT/src/mlv2/pack_smod.py" \
     --name "Look Picker" \
     --on lp_life \
     --action \
-    --bss 32768 \
+    --bss 49152 \
+    --data-symbol zvc_look_packets \
     --hook "${HOOK_EVENT_PUSH}:${ORIG_EVENT_PUSH}:lp_event_push_trampoline" \
     --reloc-layout "$LAYOUT" \
     --out "$OUT/LookPicker.mod" | tee "$OUT/pack.json"

@@ -1,16 +1,19 @@
-# Sony α7C (ILCE-7C FW 2.00) Stage 1 Beta — 独立纯 RAM 测试包
+# Sony α7C (ILCE-7C FW 2.00) 纯 RAM 安全体验包（MenuTouchFull v3.2 + LookPicker v2.2.2）
 
-本目录是一个**开箱即用的独立测试分发包**（无需下载整个源码仓库、无需 WSL2 / ARM 编译器 / QEMU）。
+> 仓库主页：**https://github.com/waisiwei17/sony-a7c-open-plugin**
+
+本目录是一个**开箱即用的独立纯 RAM 部署分发包**（无需下载整个源码仓库、无需 WSL2 / ARM 编译器 / QEMU）。
 
 ## 目录结构（已分类打包）
 
 - `DEPLOY_FOR_AGENT.md` — **面向 AI Agent 的一键安全部署手册**（可直接交给任意 AI Agent 照步骤帮你部署）
 - `deploy_a7c_beta.py` — 独立纯 RAM 部署器（仅写 `/tmp_bt` 内存盘，含双遍 FW `2.00` 版本锁与逐字节读回校验）
+- `a7c_pack_lut_bundle.py` — 零额外依赖 `.cube` 3D LUT 转包与拼包工具（支持将开源 `.cube` 转为 SD 卡 `/ZVC/*.bin` 滤镜合集包）
 - `requirements.txt` — 仅 3 个 Python 依赖（`pyusb`、`libusb-package`、`pycryptodomex`）
-- `MANIFEST.sha256` — 7 份相机端产物的精确 SHA-256 清单（总计 `132,236 B ≈ 129.1 KiB`）
+- `MANIFEST.sha256` — 7 份相机端产物的精确 SHA-256 清单（总计 `147,200 B ≈ 143.8 KiB`）
 - `payloads/` — 分类后的相机端产物：
   - `01_loader/`：`mlv2_guard_compact.elf`、`core.bin`、`mlv2.req`（SMOD v2 加载底座）
-  - `02_mods/`：`MenuTouchFull.mod`（v3.2 原生菜单 + 居中弹窗 + `Fn` 触控）、`LookPicker.mod`（Live-View Glass Rail 18 档 LUT 浮层）
+  - `02_mods/`：`MenuTouchFull.mod`（v3.2 原生菜单 + 1,500+ 子类居中弹窗 + `Fn` 12 宫格触控）、`LookPicker.mod`（v2.2.2 全中文玻璃侧栏：18 档内置 LUT + 6 轴纯内存实时微调 + SD 卡 `/ZVC/` 热导入）
   - `03_lut_kernel/`：`zvc_fl4.ko`（MIT 实时色彩管线内核模块）、`zvc_ctl.elf`（18 档目录加载器）、`NOTICE_MIT.txt`
 - `vendor_usb/` — 内置精简 MIT USB 通信层（源自 `Sony-PMCA-RE` 与 `zv-e10-toolkit`，附完整 MIT 许可）
 
@@ -29,4 +32,16 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -B deploy_a7c_beta.py --mode deploy
 ```
 
-详细排错与安全约束请见同目录的 [DEPLOY_FOR_AGENT.md](DEPLOY_FOR_AGENT.md)。
+## 快速将开源 `.cube` 电影滤镜打包到 SD 卡 `/ZVC/`
+
+```powershell
+# 例：把本地几份开源 .cube LUT 打包为 SD 卡 F:\ZVC\my_film.bin（单包 1～18 档）
+python a7c_pack_lut_bundle.py pack --output F:\ZVC\my_film.bin "lut1.cube:柯达电影 2383" "lut2.cube:经典正片 CC"
+python a7c_pack_lut_bundle.py inspect F:\ZVC\my_film.bin
+```
+
+将 SD 卡插回相机并完成纯 RAM 部署后，进入 `MENU → ★ (Mods) → Look Picker → [导入]` 即可选中热切换，详细说明见主仓库 `docs/LUT_IMPORT_GUIDE.md` 与同目录 [DEPLOY_FOR_AGENT.md](DEPLOY_FOR_AGENT.md)。
+
+---
+
+> **严禁商用与强制署名声明**：本项目原创源码、文档、UI 设计与分发包基于 **PolyForm Noncommercial License 1.0.0** 发布，**严格禁止任何形式商用**（含收费代装、付费群/网盘分发、商业捆绑销售等）。任何引用、转载、二次开发或分发，必须在显眼位置注明来源仓库 **[https://github.com/waisiwei17/sony-a7c-open-plugin](https://github.com/waisiwei17/sony-a7c-open-plugin)** 并完整保留 `LICENSE`、`NOTICE` 与 `THIRD_PARTY_NOTICES.md`。
