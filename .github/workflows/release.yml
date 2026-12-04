@@ -1,0 +1,116 @@
+name: Release Pure-RAM Bundle
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v0.2.0-beta)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify payload checksums and synced agent guide
+        run: |
+          set -euo pipefail
+          (cd release/beta-stage1-ram && sha256sum -c MANIFEST.sha256)
+          cmp -s DEPLOY_FOR_AGENT.md release/beta-stage1-ram/DEPLOY_FOR_AGENT.md
+
+      - name: Build deterministic release ZIP and SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          ZIP_NAME="a7c-open-plugin-${RELEASE_TAG}-ram.zip"
+          mkdir -p dist
+          python3 - <<'PY'
+          import os, zipfile
+          from pathlib import Path
+
+          tag = os.environ["RELEASE_TAG"]
+          src = Path("release/beta-stage1-ram")
+          out = Path("dist") / f"a7c-open-plugin-{tag}-ram.zip"
+          with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+              for p in sorted(src.rglob("*")):
+                  if p.is_dir():
+                      continue
+                  if "__pycache__" in p.parts or "beta_logs" in p.parts:
+                      continue
+                  rel = p.relative_to(src).as_posix()
+                  zf.write(p, arcname=f"beta-stage1-ram/{rel}")
+          print(f"Built {out} ({out.stat().st_size} bytes)")
+          PY
+          (cd dist && sha256sum "${ZIP_NAME}" > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        run: |
+          set -euo pipefail
+          ZIP_NAME="a7c-open-plugin-${RELEASE_TAG}-ram.zip"
+          PRE_FLAG=""
+          if [[ "${RELEASE_TAG}" == *"-beta"* || "${RELEASE_TAG}" == *"-rc"* ]]; then
+            PRE_FLAG="--prerelease"
+          fi
+
+          python3 - <<'PY'
+          import os, textwrap
+          from pathlib import Path
+          tag = os.environ["RELEASE_TAG"]
+          notes = textwrap.dedent(f"""\
+          # Sony α7C (ILCE-7C FW 2.00) 纯 RAM 开源插件体验包（{tag}）
+
+          > **唯一锁定目标**：**Sony α7C 一代（`ILCE-7C`）+ 原厂固件 `Ver. 2.00`**（`/version.txt == 39119_05.2021111501`）
+          > **纯内存安全保证**：全部 7 份机身端载荷总计 **`147,200 B`（`143.8 KiB`）**，仅写入 `/tmp_bt` 内存盘（1 MiB tmpfs），**零固件/闪存写入**；关机拔电池静置 **30 秒以上** 100% 恢复原厂状态。
+
+          ---
+
+          ## 本版核心更新（已在实机 α7C FW 2.00 纯 RAM 验收通过 ✅）
+
+          - **`LookPicker.mod` v2.2.2（`63,012 B`）**：
+            - **全中文玻璃侧栏 UI**（启用索尼原生 CJK+Latin 字体 `0x02076000`，UTF-8 安全状态截断）；
+            - **6 轴纯内存硬件实时微调（`[微调]`）**：对比度 / 高光 / 阴影 / 褪色 / 饱和度 / 强度（10%–100%），按槽位独立记忆且**绝不写入 `/setting/Backup.bin`**；
+            - **SD 卡 `/ZVC/*.bin` 开源 LUT 热导入（`[导入]`）**：运行时三重校验 **`libInfraFsys.so` 只读桥接 + FAT 8.3 短别名回退 + `O_LARGEFILE (0x20000)`**，完美绕开实时取景 `mmc_drv` 独占 `-EIO` 与 `PrFILE` 8.3 限制，支持 1–18 款自定义包秒切及一键还原内置 18 档；
+            - 内置零依赖 **`a7c_pack_lut_bundle.py`**（支持直接把本地开源 `.cube` 3D LUT 打包为 SD 卡 `ZVLOOK01` `.bin`）。
+          - **`MenuTouchFull.mod` v3.2（`5,104 B`）**：全菜单一步直达、顶部 7 大页签高亮同步、兼容 `CautionConfig.so` 1,500+ 子类的居中黑框弹窗整行直选、`180ms` 防误触防抖与 `Fn` 12 宫格精确 BFS 触控。
+          - **加固版 `DEPLOY_FOR_AGENT.md`**：内置客观技术事实核验、两阶段 Windows Zadig `libusb-win32`（`054C:0D29` & `054C:0336`）指引、零 Git 下载方式与详细排错表，普通 AI Agent 亦可稳妥协助部署。
+
+          ---
+
+          ## 快速使用方式
+
+          1. 下载下方附件 **`a7c-open-plugin-{tag}-ram.zip`** 并解压得到 `beta-stage1-ram/` 目录（可对照 `SHA256SUMS.txt` 校验）；
+          2. 可直接让你的 AI Agent 阅读目录内的 **`DEPLOY_FOR_AGENT.md`** 照 Step 0 → Step 7 自动部署（或手动运行 `deploy_a7c_beta.py --mode verify-local` / `check-only` / `deploy`）；
+          3. 需要制作自己的 SD 卡电影/胶片 LUT 包，请见目录内 **`LUT_IMPORT_GUIDE.md`**。
+
+          ---
+
+          ## ⚖️ 严禁商用与防抄袭强制署名声明
+
+          - 本发布包与对应源码依据 **PolyForm Noncommercial License 1.0.0**（见包内 `LICENSE` 与 `NOTICE`）发布，**严格禁止任何形式的商业用途**（含收费代装、付费群/付费网盘售卖、商业软硬件捆绑等）。
+          - 任何引用、移植、制作教程或二次分发，必须在显眼位置注明源仓库地址 **[https://github.com/waisiwei17/sony-a7c-open-plugin](https://github.com/waisiwei17/sony-a7c-open-plugin)** 并完整保留 `LICENSE`、`NOTICE` 及 `THIRD_PARTY_NOTICES.md`。
+          """)
+          Path("dist/RELEASE_NOTES.md").write_text(notes, encoding="utf-8")
+          PY
+
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            gh release upload "${RELEASE_TAG}" "dist/${ZIP_NAME}" "dist/SHA256SUMS.txt" --clobber
+            gh release edit "${RELEASE_TAG}" \
+              --title "Sony α7C FW 2.00 Pure-RAM ${RELEASE_TAG} (全中文 LUT / 6轴微调 / SD热导入)" \
+              --notes-file dist/RELEASE_NOTES.md
+          else
+            gh release create "${RELEASE_TAG}" "dist/${ZIP_NAME}" "dist/SHA256SUMS.txt" \
+              ${PRE_FLAG} \
+              --title "Sony α7C FW 2.00 Pure-RAM ${RELEASE_TAG} (全中文 LUT / 6轴微调 / SD热导入)" \
+              --notes-file dist/RELEASE_NOTES.md
+          fi

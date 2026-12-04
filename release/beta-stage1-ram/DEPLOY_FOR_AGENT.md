@@ -49,7 +49,7 @@ git --version
 选择下面**任意一种**你当前环境最稳妥的方式（推荐优先用 A 或 B；没有 Git 就用 C）：
 
 ### 方式 A：直接下载 GitHub Releases 压缩包（零 Git 最省心）
-如果本仓库的 **Releases** 页面提供了 `a7c-open-plugin-stage1-beta.zip`，引导用户或直接下载解压到本地目录（例如 `E:\a7c-beta\`），进入其中的 `beta-stage1-ram\` 目录。
+前往本仓库 **Releases** 页面（`https://github.com/waisiwei17/sony-a7c-open-plugin/releases`）下载最新的 **`a7c-open-plugin-v0.2.0-beta-ram.zip`**（或 `a7c-open-plugin-v*-ram.zip`），解压到任意本地目录（例如 `E:\a7c-beta\`），进入其中的 `beta-stage1-ram\` 目录即可。
 
 ### 方式 B：有 `git` 时 —— 稀疏检出（只拉取部署目录约 400 KiB）
 直接复制运行（**无需自己改 URL**）：

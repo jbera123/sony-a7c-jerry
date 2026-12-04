@@ -7,10 +7,12 @@
 ## 目录结构（已分类打包）
 
 - `DEPLOY_FOR_AGENT.md` — **面向 AI Agent 的一键安全部署手册**（可直接交给任意 AI Agent 照步骤帮你部署）
+- `LUT_IMPORT_GUIDE.md` — **SD 卡 `/ZVC/` LUT 打包、导入与 `无包` 诊断码说明手册**
 - `deploy_a7c_beta.py` — 独立纯 RAM 部署器（仅写 `/tmp_bt` 内存盘，含双遍 FW `2.00` 版本锁与逐字节读回校验）
 - `a7c_pack_lut_bundle.py` — 零额外依赖 `.cube` 3D LUT 转包与拼包工具（支持将开源 `.cube` 转为 SD 卡 `/ZVC/*.bin` 滤镜合集包）
 - `requirements.txt` — 仅 3 个 Python 依赖（`pyusb`、`libusb-package`、`pycryptodomex`）
 - `MANIFEST.sha256` — 7 份相机端产物的精确 SHA-256 清单（总计 `147,200 B ≈ 143.8 KiB`）
+- `LICENSE` / `NOTICE` / `THIRD_PARTY_NOTICES.md` — **PolyForm Noncommercial 1.0.0** 授权、严禁商用与防抄袭强制署名声明及上游开源致谢
 - `payloads/` — 分类后的相机端产物：
   - `01_loader/`：`mlv2_guard_compact.elf`、`core.bin`、`mlv2.req`（SMOD v2 加载底座）
   - `02_mods/`：`MenuTouchFull.mod`（v3.2 原生菜单 + 1,500+ 子类居中弹窗 + `Fn` 12 宫格触控）、`LookPicker.mod`（v2.2.2 全中文玻璃侧栏：18 档内置 LUT + 6 轴纯内存实时微调 + SD 卡 `/ZVC/` 热导入）
@@ -40,7 +42,7 @@ python a7c_pack_lut_bundle.py pack --output F:\ZVC\my_film.bin "lut1.cube:柯达
 python a7c_pack_lut_bundle.py inspect F:\ZVC\my_film.bin
 ```
 
-将 SD 卡插回相机并完成纯 RAM 部署后，进入 `MENU → ★ (Mods) → Look Picker → [导入]` 即可选中热切换，详细说明见主仓库 `docs/LUT_IMPORT_GUIDE.md` 与同目录 [DEPLOY_FOR_AGENT.md](DEPLOY_FOR_AGENT.md)。
+将 SD 卡插回相机并完成纯 RAM 部署后，进入 `MENU → ★ (Mods) → Look Picker → [导入]` 即可选中热切换，详细说明见同目录 [LUT_IMPORT_GUIDE.md](LUT_IMPORT_GUIDE.md) 与 [DEPLOY_FOR_AGENT.md](DEPLOY_FOR_AGENT.md)。
 
 ---
 
