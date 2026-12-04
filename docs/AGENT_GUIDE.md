@@ -164,7 +164,7 @@ wsl -d A7C-Ubuntu-24.04 bash -lc "cd /mnt/e/AI/Antigravity/a7c && bash src/mlv2/
 
 ### 6.2 全中文 UI 与索尼字库边界处理
 - 主字体从纯英文 `0x02066005u` 切换为索尼原生 CJK+Latin 字库 **`0x02076000u`**（失败自动回退 `0x02066005u`）。
-- 42 个静态控件（25 面板 + 16 标签 + 1 ticker）全放 `__smod_bss`（零动态 `malloc`）；写入 `mlv2` `FSL1` `status_text[16]` 时使用按 UTF-8 码点边界截断的 `utf8_copy_bounded()`，防止截断 3 字节汉字导致 `Mods` 页签乱码或方块。
+- 44 个静态控件（26 面板 + 17 标签 + 1 ticker）全放 `__smod_bss`（零动态 `malloc`）；写入 `mlv2` `FSL1` `status_text[16]` 时使用按 UTF-8 码点边界截断的 `utf8_copy_bounded()`，防止截断 3 字节汉字导致 `Mods` 页签乱码或方块。
 - 去掉 `--off lp_life`（`off_off = 0`）并复位 `last_touch_state`，实现 `Mods` 页签单次点击零重建重开与首触即响。
 
 ### 6.3 实景 SD 卡 `/ZVC/` 只读热导入 —— 真实踩过的 3 个底层硬坑（核心干货！）

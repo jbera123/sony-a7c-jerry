@@ -116,7 +116,7 @@ ZVLOOK01 v1 count=3 file_crc32=0x...
 - **文件头（20 字节，小端）**：`magic = "ZVLOOK01"`（8 B）+ `version = 1`（4 B）+ `count = 1..18`（4 B）+ `reserved = 0`（4 B）
 - **单条 LUT 记录（`count` × 2,156 字节）**：
   - `look_id[16]`（ASCII 唯一标识）+ `name[24]`（UTF-8 显示名）
-  - 2,048 B `zvc_fl4.ko` 4 级硬件管线包：3×3 色彩矩阵 `int16[9]`、36-bin `coef_cb/cr`、96 点 `gamma96[96]`（10-bit 0..1023）、15×3×3 `grid405[405]`（7-bit 有符号 YCbCr 偏移）
+  - 2,048 B `zvc_fl4.ko` 4 级硬件管线包：3×3 色彩矩阵 `int16[9]`、8 系数 `coef[8]`、96 点 `gamma96[96]`（10-bit 0..1023）、`5×9×9` Y/Cb/Cr 残差网格 `grid405[405]`（7-bit 有符号偏移）
   - `rec_crc32`（4 B）：本记录前 2,152 字节的标准 IEEE CRC32
 - **文件尾（4 字节，小端）**：`file_crc32`，对除最后 4 字节以外的全文件计算标准 CRC32。
 
