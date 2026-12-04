@@ -17,6 +17,11 @@
 ### 🧑‍💻 方式二：手动下载分类测试包
 直接前往本仓库 **Releases** 页面下载单个 `a7c-open-plugin-stage1-beta.zip`（约 250 KiB），或仅拉取 [`release/beta-stage1-ram/`](release/beta-stage1-ram/) 目录，零 WSL / 零交叉编译器，3 条 Python 命令即可纯 RAM 体验。
 
+### 🛠️ 开发者：从零搭建同款 `qemu-a7c` 离线虚拟测试环境
+如果你是插件开发者，想在本地复现与本项目完全一致的 **WSL2 + `qemu-a7c` 整机离线仿真 + Unicorn 单元测试 + ABI 门禁环境**（各自从自己的 α7C FW 2.00 只读导出镜像，严禁互相传播闪存备份），请按完整开发搭建手册操作：
+
+👉 **[`docs/QEMU_DEV_SETUP.md`](docs/QEMU_DEV_SETUP.md)**
+
 ---
 
 ## ✨ Stage 1 Beta 已实现且真机验证的功能
@@ -70,7 +75,7 @@
 │       └── look_picker/         # LookPicker.mod 与 zvc_ctl 源码
 ├── tools/                       # 开发者工具（ELF/ABI 门禁、α7C 2.00 布局锁、开发期脚本）
 ├── tests/                       # 24 项离线 + Unicorn ARMv7 仿真单元测试
-├── docs/                        # 深度工程文档（AGENT_GUIDE.md / HANDOFF.md / UPSTREAM_LICENSES.md）
+├── docs/                        # 深度工程文档（QEMU_DEV_SETUP.md / AGENT_GUIDE.md / HANDOFF.md / UPSTREAM_LICENSES.md）
 └── boot/                        # 阶段 2 极简机身引导壳预留目录（阶段 1 禁用）
 ```
 
