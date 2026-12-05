@@ -34,6 +34,8 @@ if not exist ".venv\Scripts\python.exe" (
   ".venv\Scripts\python.exe" -m pip install -q -r requirements.txt || (echo pip install failed & pause & exit /b 1)
 )
 set PY=.venv\Scripts\python.exe
+rem every camera run is also saved to redeploy_last.log (next to this .bat)
+set LOG=%~dp0redeploy_last.log
 
 echo.
 echo [1/2] Offline payload check (no camera) ...
@@ -45,7 +47,7 @@ if /i "%MODE%"=="check" (
   echo [2/2] Read-only camera check ...
   echo   Camera: ON, USB Connection = Mass Storage, plugged in directly.
   pause
-  %PY% -I -B -W ignore deploy_a7c_beta.py --mode check-only --usb-backend libusb1
+  powershell -NoProfile -Command "cmd /c '%PY% -u -I -B -W ignore deploy_a7c_beta.py --mode check-only --usb-backend libusb1 2>&1' | Tee-Object -FilePath '%LOG%'; exit $LASTEXITCODE"
   goto :after
 )
 
@@ -65,16 +67,16 @@ echo ============================================================
 pause
 echo.
 echo [2/2] Deploying ...
-%PY% -I -B -W ignore deploy_a7c_beta.py --mode deploy --usb-backend libusb1
+powershell -NoProfile -Command "cmd /c '%PY% -u -I -B -W ignore deploy_a7c_beta.py --mode deploy --usb-backend libusb1 2>&1' | Tee-Object -FilePath '%LOG%'; exit $LASTEXITCODE"
 
 :after
 set RC=%ERRORLEVEL%
 echo.
 echo ------------------------------------------------------------
 if "%RC%"=="0" (
-  echo  Done. Unplug USB, press MENU, open the Mods tab (far right).
+  echo  Done. Unplug USB, press MENU, open the Mods tab ^(far right^).
 ) else (
-  echo  Exit code %RC%.
+  echo  Exit code %RC%. Full output saved to redeploy_last.log
   echo  If the log shows INSTALL_RC=0 but then "im.elf PID changed": seen once
   echo  on a real camera where the patch WAS active. Unplug USB and check for
   echo  the Mods tab before retrying. Do not re-run on the same boot.

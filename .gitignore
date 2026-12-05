@@ -40,3 +40,5 @@ Thumbs.db
 
 # venv anywhere (release/ has its own)
 .venv/
+redeploy_last.log
+release/beta-stage1-ram/beta_logs/
