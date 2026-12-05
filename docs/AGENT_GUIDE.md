@@ -102,7 +102,9 @@ wsl -d A7C-Ubuntu-24.04 bash -lc "cd /mnt/e/AI/Antigravity/a7c && bash src/mlv2/
 ## 4. 真机实证硬件与固件基础陷阱（必背，切忌踩旧坑）
 
 ### 4.1 内存、分区与 BusyBox 陷阱
-1. **`/tmp` 不是内存盘！** 在 α7C 上 `/tmp` 与 `/etc` 共用持久 eMMC 分区 `nflasha10`；只有 `/tmp_bt` 是 `1024 KiB`（1 MiB）RAM `tmpfs`。纯 RAM 模式所有临时文件**只能放 `/tmp_bt`**，当前 7 份运行时产物总计 **`147,176 B`（`143.7 KiB` ≈ 14.0%）**，远低于上限。
+1. **`/tmp` 不是内存盘，且 `/tmp_bt` 依赖蓝牙开启！**
+   - 在 α7C 上 `/tmp` 与 `/etc` 共用持久 eMMC 分区 `nflasha10`；只有 `/tmp_bt` 是 `1024 KiB`（1 MiB）RAM `tmpfs`。纯 RAM 模式所有临时文件**只能放 `/tmp_bt`**，当前 7 份运行时产物总计 **`147,176 B`（`143.7 KiB` ≈ 14.0%）**，远低于上限。
+   - **实证补遗（原厂 `nflasha15:/lib/libBTUtils.so`）**：`/tmp_bt` 并非无条件常驻挂载——它由索尼蓝牙服务 `libBTUtils.so` 在**蓝牙功能开启（且飞行模式关闭）**时动态执行 `mount tmpfs,size=1M /tmp_bt` 并启动 `/usr/bin/startBTCore.sh`（`bsa_server`），库内同样存在对应的 `umount` 卸载路径。若相机关闭蓝牙或开启飞行模式，`/proc/mounts` 中仅能看到 `/tmp_network`（`1024k`）与 `/tmp_ipsec`（`128k`）而**没有 `/tmp_bt`**。因此纯 RAM 部署前必须确保相机开启蓝牙并关闭飞行模式，使用期间也请保持蓝牙开启。
 2. **真机 `im.elf` 启用 ASLR 且 PID 动态变化**：真机实测 `PID=162`、`193~194` 个活跃线程、`view_bias=0x00a77000`、`testcmd_bias=0xfef67000`。所有 `.mod` 必须经 `pack_smod.py` 生成 `RLC1` 重定位表（参考基址：`libObj.so @ 0x05d00000`、`viewUnified2.so @ 0x155e6000`、`CautionConfig.so @ 0x17000000`），落入参考区间内的魔数常量（如 `0x17a2a545`）必须加 `--no-reloc`。
 3. **机内 BusyBox 极度裁剪**：缺 `sha256sum`/`xxd`/`head`/`tail`/`stat`/`df`/`ps`/`wc`/`printf`/`tr`，且 `dd` 不支持 `conv=notrunc`；另外交互式 `ash` 会话命令**严禁以 `exit` 结尾**（否则会杀死持久 shell 导致超时）。
 4. **`qemu-flush-cpu01` 仅限 QEMU**：真机绝不可创建 `/tmp_bt/mlv2/qemu-flush-cpu01`（真机保持完整 4 核 `CPU0..3` `cacheflush`）。

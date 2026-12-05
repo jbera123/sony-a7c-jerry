@@ -27,13 +27,14 @@
 
 ---
 
-## Step 0：先向用户核对 4 件事 & 检查电脑工具（先不接相机）
+## Step 0：先向用户核对 5 件事 & 检查电脑工具（先不接相机）
 
-先在对话里向用户确认以下 4 项（全部满足再开始）：
+先在对话里向用户确认以下 5 项（全部满足再开始）：
 1. 相机是否为 **Sony α7C 一代（`ILCE-7C`）**？（不是 α7C II / α7CR）
 2. 进入相机 **MENU → 设置（工具箱图标）→ 版本**，机身软件版本是否为 **`Ver. 2.00`**？
-3. 是否准备了一根**确定能传数据的 USB-C 数据线**（纯充电线不行）和电量高于 40% 的电池？
-4. 电脑当前系统是 **Windows 10/11**（最推荐）还是 **Linux / macOS**？（若为 Linux/macOS，后续命令把 `.venv\Scripts\python.exe` 换成 `.venv/bin/python`，并加 `--usb-backend auto`）
+3. **相机是否已开启蓝牙功能并关闭飞行模式？**（**MENU → 网络 → 蓝牙设置 → 蓝牙功能 → 开**，且 **飞行模式 → 关**）——本插件依赖的原厂 `/tmp_bt`（1 MiB RAM 内存盘）由索尼蓝牙服务（`libBTUtils.so`）按需挂载，**关闭蓝牙或开启飞行模式时 `/tmp_bt` 不存在**；纯 RAM 插件运行期间也请保持蓝牙开启。
+4. 是否准备了一根**确定能传数据的 USB-C 数据线**（纯充电线不行）和电量高于 40% 的电池？
+5. 电脑当前系统是 **Windows 10/11**（最推荐）还是 **Linux / macOS**？（若为 Linux/macOS，后续命令把 `.venv\Scripts\python.exe` 换成 `.venv/bin/python`，并加 `--usb-backend auto`）
 
 同时你在本机终端先检测一下 Python 与 Git（若提示 `python` 未找到可改用 `py -3`）：
 
@@ -221,6 +222,7 @@ python -m venv .venv
 | 第 1 次 `check-only` 返回 `2` `[ACTION_NEEDED]` | 相机刚切到 `054C:0336` 服务模式，缺第二阶段驱动 | **不要拔线/不要关机！** 在 Zadig 勾选 `List All Devices`，为 **`054C:0336`** 绑定 **`libusb-win32`** 后重试 `check-only` |
 | Zadig 装过但仍提示找不到设备 | 误选了 `WinUSB` / `libusbK`，或相机菜单不是「大容量存储」 | 确认相机在「大容量存储」模式，并在 Zadig 把 `054C:0D29` 与 `054C:0336` 重新替换为 **`libusb-win32`** |
 | `FIRMWARE LOCK MISMATCH` | 机身固件不是 α7C 一代 `Ver. 2.00` | **立刻中止**，说明仅支持 `ILCE-7C` FW `2.00`（`39119_05.2021111501`） |
+| `/tmp_bt is NOT mounted as rw tmpfs` | 相机关闭了「蓝牙功能」或开启了「飞行模式」，原厂 `libBTUtils.so` 未挂载 `/tmp_bt` | 引导用户在相机开启 **MENU → 网络 → 蓝牙设置 → 蓝牙功能 → 开** 并确认 **飞行模式 → 关**，等数秒后重新运行 `--mode check-only`（体验期间保持蓝牙开启） |
 | `Unexpected persistent hook present` | 机内已有 `/etc/ld.so.preload` 或 `/setting/zvc` | **立刻中止**，请用户先卸载机内其它持久化插件 |
 | `mlv2 v2 hooks already installed` | 本次开机已成功注入过 | 直接让用户拔 USB 线体验；如要重来先拔电池 30 秒冷启动 |
 | `Timed out waiting for shell frame` | USB 线仅支持充电 / 接触不良，或上一次 Python 进程未退出抢占 USB | 结束所有残留 `python.exe`，让用户换一根数据线并拔电池 30 秒冷启动后重试 |

@@ -72,8 +72,23 @@ class TestStage1RamDeployGuardrails(unittest.TestCase):
         self.assertEqual(dep.validate_camera_preflight(ok_pre), {"im_pid": "162"})
 
         bad_mounts = dict(ok_pre, proc_mounts={"output": "/dev/nflasha10 /tmp vfat rw 0 0\n"})
-        with self.assertRaises(RuntimeError):
+        with self.assertRaises(RuntimeError) as ctx:
             dep.validate_camera_preflight(bad_mounts)
+        self.assertIn("[ACTION_NEEDED]", str(ctx.exception))
+        self.assertIn("Bluetooth", str(ctx.exception))
+
+        import importlib.util
+
+        beta_path = ROOT / "release" / "beta-stage1-ram" / "deploy_a7c_beta.py"
+        spec = importlib.util.spec_from_file_location("deploy_a7c_beta", beta_path)
+        assert spec is not None and spec.loader is not None
+        beta_mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = beta_mod
+        spec.loader.exec_module(beta_mod)
+        with self.assertRaises(RuntimeError) as beta_ctx:
+            beta_mod.validate_camera_preflight(bad_mounts)
+        self.assertIn("[ACTION_NEEDED]", str(beta_ctx.exception))
+        self.assertIn("Bluetooth", str(beta_ctx.exception))
 
         bad_preload = dict(ok_pre, preload_check={"output": "-rw-r--r-- 1 0 0 20 /etc/ld.so.preload\n"})
         with self.assertRaises(RuntimeError):

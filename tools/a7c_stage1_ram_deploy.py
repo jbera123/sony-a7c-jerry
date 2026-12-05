@@ -215,7 +215,15 @@ def validate_camera_preflight(preflight: dict[str, dict]) -> dict:
 
     mounts = preflight["proc_mounts"]["output"]
     if not re.search(r"\s/tmp_bt\s+tmpfs\s+rw[, ]", mounts):
-        raise RuntimeError(f"/tmp_bt is NOT mounted as rw tmpfs! mounts:\n{mounts}")
+        raise RuntimeError(
+            "[ACTION_NEEDED] /tmp_bt is NOT mounted as rw tmpfs!\n"
+            "On Sony ILCE-7C FW 2.00, /tmp_bt (1 MiB RAM tmpfs) is mounted on demand by Sony's "
+            "Bluetooth service (libBTUtils.so / startBTCore.sh).\n"
+            "Please set: MENU -> 网络 -> 蓝牙设置 -> 蓝牙功能 -> 开 (Bluetooth Function = ON) "
+            "and 飞行模式 -> 关 (Airplane Mode = OFF), wait a few seconds, then retry.\n"
+            "Keep Bluetooth ON while using pure-RAM plugins so Sony does not unmount /tmp_bt.\n"
+            f"Current /proc/mounts:\n{mounts}"
+        )
 
     preload = preflight["preload_check"]["output"]
     if "No such file or directory" not in preload:
