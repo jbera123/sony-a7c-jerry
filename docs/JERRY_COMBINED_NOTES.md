@@ -171,9 +171,8 @@ PC: Windows 11, Python 3.13, Ryzen 7 3700X, virtualization (SVM) OFF in BIOS, WS
 
 ## 7. Open questions / not verified
 - Which of the differences in section 6 step 3 fixed the terminal. Needs a controlled test (costs battery pulls).
-- Whether the false "PID changed" error is reproducible, and a one-line fix (don't treat empty `pidof` right after
-  resume as failure). Not changed in this fork yet because the deployer is hash/lock-sensitive and I haven't read all
-  of it.
+- The false "PID changed" error: fixed in this fork (`wait_for_im_pid`, retries `pidof` 5x2 s, fails at once only if a
+  different PID appears). Unit-tested offline (5 tests). **Not yet run against a real camera.**
 - Whether stage 2.3 boot shell works on a real camera (would remove the per-boot PC step, but writes flash).
 - The emulator (`qemu-a7c`) needs: WSL2 (BIOS SVM on), a 1.86 GiB read-only dump of the camera flash (contains
   serial number/keys, keep local), ~20 min build. Not started. It covers roughly 85-90% of plugin testing, not real

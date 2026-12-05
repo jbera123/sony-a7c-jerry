@@ -15,7 +15,7 @@ It disappears on every power-off, so you redeploy from the PC each time.
 
 Other modes: `redeploy_a7c.bat verify` (offline), `redeploy_a7c.bat check` (read-only look at the camera).
 If it was already deployed this boot, pull the battery for 30 s first.
-If the log ends with "im.elf PID changed" but the Mods tab is there, it worked (that message was a false alarm once).
+If the log ends with "im.elf PID changed" but the Mods tab is there, it worked (false alarm seen once; a retry fix is in, unconfirmed on camera).
 
 ## The repos, in one line each
 | Repo | What it is | Verdict |
@@ -41,6 +41,6 @@ Same USB route, but the first tool failed on its first command every time. The s
 - **Autostart** (no PC every boot): upstream "stage 2.3" boot shell exists but is untested on a real camera
   and writes flash. I would not do this yet.
 - **Emulator**: needs BIOS SVM on + WSL2 + a 1.86 GiB dump of your camera. Only worth it for changing the code.
-- **Fix the false error** in the deployer (small change, not done).
+- The false "PID changed" error is fixed in code (retries). Passed offline tests; still to confirm on the camera.
 
 Full details: `docs/JERRY_COMBINED_NOTES.md`.

@@ -95,5 +95,64 @@ class TestStage1RamDeployGuardrails(unittest.TestCase):
             dep.validate_camera_preflight(bad_preload)
 
 
+class TestPostDeployPidRetry(unittest.TestCase):
+    """Jerry fork: `wait_for_im_pid` tolerates empty/timeout answers, fails closed on a different PID."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        import importlib.util
+
+        beta_path = ROOT / "release" / "beta-stage1-ram" / "deploy_a7c_beta.py"
+        spec = importlib.util.spec_from_file_location("deploy_a7c_beta_retry", beta_path)
+        assert spec is not None and spec.loader is not None
+        cls.mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = cls.mod
+        spec.loader.exec_module(cls.mod)
+
+    def _run(self, answers):
+        calls = []
+        it = iter(answers)
+
+        def fake_exec(dev, tag, cmd):
+            calls.append(tag)
+            a = next(it)
+            if isinstance(a, Exception):
+                raise a
+            return {"output": a}
+
+        sleeps = []
+        pids, res = self.mod.wait_for_im_pid(
+            None, "162", exec_fn=fake_exec, attempts=5, delay_s=2.0, sleep_fn=sleeps.append
+        )
+        return pids, res, len(calls), sleeps
+
+    def test_first_answer_ok_no_retry(self) -> None:
+        pids, _, n, sleeps = self._run(["162\n"])
+        self.assertEqual(pids, ["162"])
+        self.assertEqual((n, sleeps), (1, []))
+
+    def test_empty_then_ok_retries(self) -> None:
+        pids, _, n, sleeps = self._run(["\n", "garbage [ 1.0] mmc\n", "162\n"])
+        self.assertEqual(pids, ["162"])
+        self.assertEqual(n, 3)
+        self.assertEqual(sleeps, [2.0, 2.0])
+
+    def test_timeout_then_ok(self) -> None:
+        pids, _, n, _ = self._run([TimeoutError("no frame"), "162\n"])
+        self.assertEqual(pids, ["162"])
+        self.assertEqual(n, 2)
+
+    def test_different_pid_stops_immediately(self) -> None:
+        pids, _, n, sleeps = self._run(["777\n", "162\n"])
+        self.assertEqual(pids, ["777"])  # caller compares with [im_pid] and fails closed
+        self.assertEqual((n, sleeps), (1, []))
+
+    def test_never_answers_returns_empty(self) -> None:
+        pids, _, n, sleeps = self._run(["", "", "", "", ""])
+        self.assertEqual(pids, [])
+        self.assertEqual(n, 5)
+        self.assertEqual(len(sleeps), 5)
+
+
 if __name__ == "__main__":
     unittest.main()

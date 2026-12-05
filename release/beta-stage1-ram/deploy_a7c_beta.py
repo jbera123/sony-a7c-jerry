@@ -46,6 +46,8 @@ FILE_CONTROL = 0xFF01
 FILE_CONTROL_READ = 2
 TERMINAL_OUTPUT_LIMIT = 512 * 1024
 MAX_TOTAL_RAM_BYTES = 256 * 1024  # Hard cap well below 1024 KiB /tmp_bt tmpfs
+POST_PID_ATTEMPTS = 5   # Jerry fork: post-deploy `pidof im.elf` retries (see run_session)
+POST_PID_DELAY_S = 2.0
 RAM_DEST_RE = re.compile(r"^/tmp_bt(?:/(?:mlv2|mods))?/[A-Za-z0-9._-]+$")
 
 FORBIDDEN_READONLY_PATTERNS = (
@@ -419,6 +421,31 @@ def _collect_live_preflight(dev) -> dict[str, dict]:
     return out
 
 
+def wait_for_im_pid(dev, im_pid: str, exec_fn=None, attempts: int = POST_PID_ATTEMPTS,
+                    delay_s: float = POST_PID_DELAY_S, sleep_fn=time.sleep):
+    """Jerry fork. Poll `pidof im.elf` after install; return (pids, last_result).
+
+    One empty answer right after freeze/resume is not proof of a crash (seen once on a real
+    camera with the patch active). Retry on empty/timeout; stop at once on success, or when a
+    DIFFERENT PID shows up (genuine restart) so the caller can fail closed.
+    """
+    run = exec_fn or exec_readonly_shell
+    pids: list[str] = []
+    result: dict = {}
+    for attempt in range(1, attempts + 1):
+        try:
+            result = run(dev, "im_pid_after", "pidof im.elf")
+            pids = [p for p in result["output"].split() if p.isdigit()]
+        except (TimeoutError, OSError) as exc:
+            result = {"error": repr(exc)}
+            pids = []
+        if pids:
+            break
+        print(f"[a7c-beta] post-deploy pidof attempt {attempt}/{attempts} returned no PID; retrying...", flush=True)
+        sleep_fn(delay_s)
+    return pids, result
+
+
 def run_session(mode: str, usb_backend: str, out_log: Path | None) -> int:
     payloads = load_and_verify_payloads()
     total_bytes = sum(len(d) for _, d in payloads)
@@ -567,9 +594,9 @@ def run_session(mode: str, usb_backend: str, out_log: Path | None) -> int:
                 if "INSTALL_RC=0" not in inst["output"] or "MLV2_RESULT=0" not in inst["output"]:
                     raise RuntimeError(f"mlv2_guard install failed: {inst}")
 
-            post_pid = exec_readonly_shell(camera.dev, "im_pid_after", "pidof im.elf")
+            # Jerry fork: retry instead of failing on one empty `pidof` (see wait_for_im_pid).
+            after_pids, post_pid = wait_for_im_pid(camera.dev, im_pid)
             record["im_pid_after"] = post_pid
-            after_pids = [p for p in post_pid["output"].split() if p.isdigit()]
             if after_pids != [im_pid]:
                 raise RuntimeError(f"im.elf PID changed during deploy! before={im_pid}, after={after_pids}")
             print(f"[a7c-beta] Post-deploy health PASS: im.elf PID={im_pid} alive & unchanged!", flush=True)

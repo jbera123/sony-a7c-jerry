@@ -440,7 +440,19 @@ def run_session(mode: str, usb_backend: str, out_log: Path) -> int:
                     raise RuntimeError(f"mlv2_guard install failed: {inst}")
 
             # Final post-install health check (same im.elf PID alive, /tmp_bt inventory).
-            post_pid = s0.exec_readonly_shell(camera.dev, "im_pid_after", "pidof im.elf")
+            # Jerry fork: retry `pidof` (an empty answer right after freeze/resume is not proof of a
+            # crash). Stop retrying at once if a DIFFERENT PID appears (real restart).
+            post_pid: dict = {"output": ""}
+            for attempt in range(1, 6):
+                try:
+                    post_pid = s0.exec_readonly_shell(camera.dev, "im_pid_after", "pidof im.elf")
+                except (TimeoutError, OSError) as exc:
+                    post_pid = {"output": "", "error": repr(exc)}
+                _pids = [p for p in post_pid["output"].split() if p.isdigit()]
+                if _pids == [im_pid] or _pids:
+                    break
+                print(f"[stage1.4] post-deploy pidof attempt {attempt}/5 returned no PID; retrying...", flush=True)
+                time.sleep(2.0)
             post_ls = s0.exec_readonly_shell(
                 camera.dev, "tmp_bt_after", "ls -la /tmp_bt /tmp_bt/mlv2 /tmp_bt/mods 2>&1"
             )
