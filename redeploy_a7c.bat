@@ -8,7 +8,7 @@ rem    1  Check   read-only look at the camera, nothing written
 rem    2  Verify  offline self-test, camera not touched
 rem    3  Deploy  load the Mods tab into camera RAM
 rem    4  Status  is the plugin running right now? (read-only)
-rem    5  LUTs    pack luts\*.cube to SD card \ZVC\JERRY.BIN (card in PC reader)
+rem    5  LUTs    pack luts\*.cube to SD card \ZVC\JERRY.BIN (card reader, or camera in MTP mode)
 rem  Or from a prompt: redeploy_a7c.bat check ^| verify ^| deploy ^| status
 rem
 rem  Everything is RAM only (/tmp_bt). Battery out 30 s = stock again.
@@ -118,9 +118,10 @@ goto :result
 :lut
 echo.
 echo  LUTs: every .cube file in the luts folder becomes one pack, ZVC\JERRY.BIN, on the SD card.
-echo  Put the camera's SD card in the PC's card reader first. The camera is not used.
+echo  Either: SD card in the PC's card reader,
+echo  or: camera MENU ^> USB Connection = MTP, plug in USB. Set it back to Mass Storage before deploying.
 echo.
-"%PY%" -I -B lut_to_sd.py
+"%PY%" -u -I -B lut_to_sd.py
 set RC=%ERRORLEVEL%
 goto :result
 

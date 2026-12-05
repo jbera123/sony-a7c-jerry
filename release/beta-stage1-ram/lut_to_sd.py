@@ -9,8 +9,11 @@ from __future__ import annotations
 import argparse
 import ctypes
 import os
+import shutil
 import string
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -53,6 +56,32 @@ def ask(prompt: str) -> str:
         return ""
 
 
+def copy_via_mtp(blob: bytes, name: str, yes: bool) -> int:
+    """Copy the bundle to the camera's card through Windows MTP (mtp_copy.ps1)."""
+    print("[lut] No card reader card found; using the camera over USB (MTP).")
+    print("      Camera: MENU > USB Connection = MTP, then plug in USB.")
+    if not yes and ask(f"[lut] Copy {name}.BIN to the camera card over USB? [y/N] ").strip().lower() not in ("y", "yes"):
+        print("[lut] Cancelled. Nothing written.")
+        return 1
+    tmpdir = Path(tempfile.mkdtemp(prefix="a7c_lut_"))
+    try:
+        src = tmpdir / f"{name}.BIN"
+        src.write_bytes(blob)
+        ps = [
+            "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+            "-File", str(HERE / "mtp_copy.ps1"), "-Source", str(src), "-Folder", "ZVC",
+        ]
+        rc = subprocess.run(ps).returncode
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+    if rc != 0:
+        print(f"[lut] MTP copy failed (code {rc}). Fallback: SD card in a card reader.")
+        return 1
+    print("[lut] Next: set USB Connection back to Mass Storage, deploy (option 3), unplug USB,")
+    print(f"      MENU > Mods > Look Picker > [Import] tab > pick {name}.BIN > OK.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--drive", default="", help="SD card drive letter, e.g. F (default: auto-detect)")
@@ -60,6 +89,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--name", default="JERRY", help="bundle file name, 8 letters max (default JERRY)")
     ap.add_argument("--yes", action="store_true", help="do not ask before writing to the card")
     ap.add_argument("--dry-run", action="store_true", help="pack into memory and validate, write nothing")
+    ap.add_argument("--via", choices=("auto", "card", "mtp"), default="auto",
+                    help="card = SD in PC reader; mtp = camera on USB with USB Connection=MTP; "
+                         "auto = card reader if found, else MTP")
     args = ap.parse_args(argv)
 
     name = "".join(c for c in args.name.upper() if c.isalnum())[:8] or "JERRY"
@@ -90,6 +122,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     drive = args.drive.strip().rstrip(":\\").upper()
+    if args.via == "mtp" or (args.via == "auto" and not drive and not camera_cards()):
+        return copy_via_mtp(blob, name, args.yes)
     if not drive:
         cards = camera_cards()
         if len(cards) == 1:
