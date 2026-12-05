@@ -187,5 +187,36 @@ class TestImPidParsing(unittest.TestCase):
         self.assertEqual((pids, len(sleeps)), (["162"], 1))
 
 
+class TestLutRamUpload(unittest.TestCase):
+    """Jerry fork: LUT packs go to /tmp_bt/ZVC (RAM) only."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        if not hasattr(TestPostDeployPidRetry, "mod"):
+            TestPostDeployPidRetry.setUpClass()
+        cls.mod = TestPostDeployPidRetry.mod
+
+    def test_zvc_dest_allowed_but_not_nested_or_escaping(self) -> None:
+        self.mod.validate_ram_dest(self.mod.LUT_RAM_FILE)
+        for bad in ("/tmp_bt/ZVC/a/b.bin", "/tmp_bt/ZVC/../mods/x", "/tmp/ZVC/JERRY.BIN", "/tmp_bt/zvcx/JERRY.BIN"):
+            with self.assertRaises(ValueError, msg=bad):
+                self.mod.validate_ram_dest(bad)
+
+    def test_mkdir_command_passes_ram_guard(self) -> None:
+        self.mod.validate_ram_command(f"busybox mkdir -p {self.mod.LUT_RAM_DIR}")
+
+    def test_bundle_from_repo_luts(self) -> None:
+        blob = self.mod.build_lut_bundle()
+        self.assertIsNotNone(blob)
+        self.assertEqual(blob[:8], b"ZVLOOK01")
+        self.assertLessEqual(len(blob), self.mod.LUT_MAX_BYTES)
+
+    def test_no_cubes_returns_none(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(self.mod.build_lut_bundle(Path(d)))
+
+
 if __name__ == "__main__":
     unittest.main()

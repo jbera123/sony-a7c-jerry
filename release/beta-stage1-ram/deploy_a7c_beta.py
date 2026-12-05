@@ -48,7 +48,7 @@ TERMINAL_OUTPUT_LIMIT = 512 * 1024
 MAX_TOTAL_RAM_BYTES = 256 * 1024  # Hard cap well below 1024 KiB /tmp_bt tmpfs
 POST_PID_ATTEMPTS = 5   # Jerry fork: post-deploy `pidof im.elf` retries (see run_session)
 POST_PID_DELAY_S = 2.0
-RAM_DEST_RE = re.compile(r"^/tmp_bt(?:/(?:mlv2|mods))?/[A-Za-z0-9._-]+$")
+RAM_DEST_RE = re.compile(r"^/tmp_bt(?:/(?:mlv2|mods|ZVC))?/[A-Za-z0-9._-]+$")  # Jerry: +ZVC (LUT packs)
 
 FORBIDDEN_READONLY_PATTERNS = (
     re.compile(r"(?:^|[^0-9])>+"),
@@ -482,6 +482,38 @@ def wait_for_im_pid(dev, im_pid: str, exec_fn=None, attempts: int = POST_PID_ATT
     return pids, result
 
 
+# Jerry fork: LUT packs go to camera RAM (/tmp_bt/ZVC), which LookPicker scans before the SD card.
+# No SD write, no camera setting change. Gone at power-off like everything else here.
+LUT_RAM_DIR = "/tmp_bt/ZVC"
+LUT_RAM_FILE = LUT_RAM_DIR + "/JERRY.BIN"
+LUT_MAX_BYTES = 38832  # 18-look ZVLOOK01 bundle (LUT_IMPORT_GUIDE.md upper bound)
+LUTS_DIR = BASE_DIR.parents[1] / "luts"
+
+
+def build_lut_bundle(luts_dir: Path = LUTS_DIR) -> bytes | None:
+    """Pack luts/*.cube (max 18) into one ZVLOOK01 bundle in memory. None if there are no .cube files."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("a7c_lut_to_sd", BASE_DIR / "lut_to_sd.py")
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    blob = mod.build_bundle(luts_dir)
+    if blob is not None and len(blob) > LUT_MAX_BYTES:
+        raise RuntimeError(f"LUT bundle {len(blob)} B exceeds {LUT_MAX_BYTES} B")
+    return blob
+
+
+def push_luts_to_ram(camera, blob: bytes) -> dict:
+    mk = exec_ram_shell(camera.dev, "mkdir_zvc", f"busybox mkdir -p {LUT_RAM_DIR}")
+    if mk["exit_code"] != 0:
+        raise RuntimeError(f"mkdir {LUT_RAM_DIR} failed: {mk}")
+    up = upload_and_verify_ram_file(camera, LUT_RAM_FILE, blob)
+    print(f"[a7c-beta] LUT pack uploaded to camera RAM: {LUT_RAM_FILE} ({len(blob)} B, readback OK)", flush=True)
+    print("[a7c-beta] On camera: MENU > Mods > Look Picker > [Import] tab (RIGHT = rescan) > JERRY.BIN > OK", flush=True)
+    return up
+
+
 def run_session(mode: str, usb_backend: str, out_log: Path | None) -> int:
     payloads = load_and_verify_payloads()
     total_bytes = sum(len(d) for _, d in payloads)
@@ -494,6 +526,13 @@ def run_session(mode: str, usb_backend: str, out_log: Path | None) -> int:
     senserShellCommand, zve10_senser = _import_usb_transport()
     backend_info = configure_libusb(usb_backend)
     print(f"[a7c-beta] Mode={mode} USB backend={backend_info}", flush=True)
+
+    lut_blob = None
+    if mode in ("deploy", "luts"):
+        lut_blob = build_lut_bundle()
+        if lut_blob is None and mode == "luts":
+            print(f"[a7c-beta] No .cube files in {LUTS_DIR}. Nothing to upload.", flush=True)
+            return 1
 
     if mode == "verify-local":
         print("[PASS] Offline payload SHA-256 + Python USB transport check succeeded (no camera touched).", flush=True)
@@ -536,12 +575,16 @@ def run_session(mode: str, usb_backend: str, out_log: Path | None) -> int:
             if mode == "check-only":
                 return
 
+            if mode == "luts":
+                record["luts"] = push_luts_to_ram(camera, lut_blob)
+                return
+
             if mode == "status":
                 record["status"] = {
                     "im_pid": exec_readonly_shell(camera.dev, "im_pid", IM_PID_CMD),
                     "modules": exec_readonly_shell(camera.dev, "modules", "busybox cat /proc/modules"),
                     "tmp_bt": exec_readonly_shell(
-                        camera.dev, "tmp_bt", "ls -la /tmp_bt /tmp_bt/mlv2 /tmp_bt/mods 2>&1"
+                        camera.dev, "tmp_bt", "ls -la /tmp_bt /tmp_bt/mlv2 /tmp_bt/mods /tmp_bt/ZVC 2>&1"
                     ),
                     "mod_loader_log": exec_readonly_shell(
                         camera.dev, "mod_loader_log", "busybox cat /tmp_bt/mods/mod_loader.log 2>&1"
@@ -636,6 +679,13 @@ def run_session(mode: str, usb_backend: str, out_log: Path | None) -> int:
             if after_pids != [im_pid]:
                 raise RuntimeError(f"im.elf PID changed during deploy! before={im_pid}, after={after_pids}")
             print(f"[a7c-beta] Post-deploy health PASS: im.elf PID={im_pid} alive & unchanged!", flush=True)
+            if lut_blob is not None:
+                try:
+                    record["luts"] = push_luts_to_ram(camera, lut_blob)
+                except Exception as exc:  # plugin is already live; a LUT problem must not fail the deploy
+                    record["luts"] = {"error": repr(exc)}
+                    print(f"[a7c-beta] WARNING: LUT upload failed ({exc}); Mods tab is still deployed. "
+                          "Retry with option 5.", flush=True)
         finally:
             if enabled:
                 try:
@@ -678,9 +728,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument(
         "--mode",
-        choices=("verify-local", "check-only", "deploy", "status"),
+        choices=("verify-local", "check-only", "deploy", "status", "luts"),
         default="verify-local",
-        help="verify-local (offline), check-only (read-only camera check), deploy (pure RAM /tmp_bt), status",
+        help="verify-local (offline), check-only (read-only camera check), deploy (pure RAM /tmp_bt), status, "
+        "luts (upload luts/*.cube pack to /tmp_bt/ZVC)",
     )
     ap.add_argument(
         "--usb-backend",

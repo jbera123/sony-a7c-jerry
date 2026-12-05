@@ -8,8 +8,8 @@ rem    1  Check   read-only look at the camera, nothing written
 rem    2  Verify  offline self-test, camera not touched
 rem    3  Deploy  load the Mods tab into camera RAM
 rem    4  Status  is the plugin running right now? (read-only)
-rem    5  LUTs    pack luts\*.cube to SD card \ZVC\JERRY.BIN (card reader, or camera in MTP mode)
-rem  Or from a prompt: redeploy_a7c.bat check ^| verify ^| deploy ^| status
+rem    5  LUTs    upload luts\*.cube to camera RAM /tmp_bt/ZVC/JERRY.BIN (Deploy does it too)
+rem  Or from a prompt: redeploy_a7c.bat check ^| verify ^| deploy ^| status ^| lut
 rem
 rem  Everything is RAM only (/tmp_bt). Battery out 30 s = stock again.
 rem  Deploy again after EVERY power-off.
@@ -50,7 +50,7 @@ echo   1  Check    read-only camera check, nothing written
 echo   2  Verify   offline self-test, camera not needed
 echo   3  Deploy   load the Mods tab into the camera
 echo   4  Status   is the Mods plugin running now?
-echo   5  LUTs     pack the .cube files in luts\ onto the SD card
+echo   5  LUTs     upload the .cube files in luts\ to the camera
 echo   Q  Quit
 echo.
 choice /c 12345Q /n /m "Pick 1-5 or Q: "
@@ -116,13 +116,15 @@ call :camera deploy
 goto :result
 
 :lut
+call :offline || (set RC=1& goto :result)
 echo.
-echo  LUTs: every .cube file in the luts folder becomes one pack, ZVC\JERRY.BIN, on the SD card.
-echo  Either: SD card in the PC's card reader,
-echo  or: camera MENU ^> USB Connection = MTP, plug in USB. Set it back to Mass Storage before deploying.
+echo  LUTs: every .cube file in the luts folder is packed and uploaded to the camera's RAM.
+echo  Camera plugged in as usual - no card reader, no setting changes, SD card untouched.
+echo  Do this after Deploy ^(3^). Deploy also uploads them automatically.
+echo  On camera: MENU ^> Mods ^> Look Picker ^> Import tab ^> JERRY.BIN ^> OK.
 echo.
-"%PY%" -u -I -B lut_to_sd.py
-set RC=%ERRORLEVEL%
+pause
+call :camera luts
 goto :result
 
 :camera
@@ -138,7 +140,6 @@ echo ------------------------------------------------------------
 if "%RC%"=="0" goto :ok
 echo  FAILED, exit code %RC%.
 if /i "%MODE%"=="verify" goto :tail
-if /i "%MODE%"=="lut" goto :tail
 echo  Output saved to redeploy_last.log - send it to Claude.
 if /i "%MODE%"=="deploy" echo  If it says INSTALL_RC=0 then "im.elf PID changed": unplug and look for the Mods tab first.
 if /i "%MODE%"=="deploy" echo  Otherwise: unplug, battery out 30 s, power on, Bluetooth ON, replug, deploy again.

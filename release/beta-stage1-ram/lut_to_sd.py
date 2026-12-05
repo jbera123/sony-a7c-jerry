@@ -82,6 +82,30 @@ def copy_via_mtp(blob: bytes, name: str, yes: bool) -> int:
     return 0
 
 
+def build_bundle(luts_dir: Path) -> bytes | None:
+    """Convert luts_dir/*.cube (first 18, alphabetical) into one validated ZVLOOK01 bundle.
+    Returns None when there are no .cube files. Raises ValueError naming the bad file."""
+    cubes = sorted(p for p in Path(luts_dir).glob("*.cube") if p.is_file())
+    if not cubes:
+        return None
+    if len(cubes) > MAX_LOOKS:
+        print(f"[lut] {len(cubes)} .cube files found; using the first {MAX_LOOKS} (alphabetical).", flush=True)
+        cubes = cubes[:MAX_LOOKS]
+    print(f"[lut] Converting {len(cubes)} LUT(s) from {luts_dir}:", flush=True)
+    recipes = []
+    for i, p in enumerate(cubes, 1):
+        try:
+            rec = packer.load_input_spec(str(p))
+        except Exception as exc:
+            raise ValueError(f"bad LUT file {p.name}: {exc}") from exc
+        recipes.append(rec)
+        print(f"  {i:02d}  {rec['name']}", flush=True)
+    blob = packer.pack_bundle(recipes)
+    info = packer.inspect_bundle(blob)  # strict self-check
+    print(f"[lut] Bundle OK: {info['count']} look(s), {len(blob)} bytes, crc32={info['file_crc32']:#010x}", flush=True)
+    return blob
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--drive", default="", help="SD card drive letter, e.g. F (default: auto-detect)")
@@ -95,27 +119,14 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     name = "".join(c for c in args.name.upper() if c.isalnum())[:8] or "JERRY"
-    cubes = sorted(p for p in args.luts.glob("*.cube") if p.is_file())
-    if not cubes:
+    try:
+        blob = build_bundle(args.luts)
+    except ValueError as exc:
+        print(f"[lut] FAILED: {exc}")
+        return 1
+    if blob is None:
         print(f"[lut] No .cube files in {args.luts}. Put your LUTs there and run again.")
         return 1
-    if len(cubes) > MAX_LOOKS:
-        print(f"[lut] {len(cubes)} .cube files found; using the first {MAX_LOOKS} (alphabetical).")
-        cubes = cubes[:MAX_LOOKS]
-
-    print(f"[lut] Converting {len(cubes)} LUT(s) from {args.luts}:")
-    recipes = []
-    for i, p in enumerate(cubes, 1):
-        try:
-            rec = packer.load_input_spec(str(p))
-        except Exception as exc:  # report which file is bad, keep it simple for the user
-            print(f"[lut] FAILED on {p.name}: {exc}")
-            return 1
-        recipes.append(rec)
-        print(f"  {i:02d}  {rec['name']}")
-    blob = packer.pack_bundle(recipes)
-    info = packer.inspect_bundle(blob)  # strict self-check before anything is written
-    print(f"[lut] Bundle OK: {info['count']} look(s), {len(blob)} bytes, crc32={info['file_crc32']:#010x}")
 
     if args.dry_run:
         print("[lut] Dry run: nothing written.")
