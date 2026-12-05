@@ -154,5 +154,38 @@ class TestPostDeployPidRetry(unittest.TestCase):
         self.assertEqual(len(sleeps), 5)
 
 
+class TestImPidParsing(unittest.TestCase):
+    """Jerry fork: marker-framed `pidof` survives terminal noise seen on the real camera."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.mod = TestPostDeployPidRetry.mod if hasattr(TestPostDeployPidRetry, "mod") else None
+        if cls.mod is None:
+            TestPostDeployPidRetry.setUpClass()
+            cls.mod = TestPostDeployPidRetry.mod
+
+    def test_real_camera_noise(self) -> None:
+        noisy = 'a7c_rc"\n\n__A7C_BEGIN_im_pid_1__\n\nrsync,noatimeIMPID=162=END\n\r'
+        self.assertEqual(self.mod.parse_im_pids(noisy), ["162"])
+
+    def test_old_glued_output_without_marker_is_rejected(self) -> None:
+        self.assertEqual(self.mod.parse_im_pids("rsync,noatime162\n"), [])
+
+    def test_echoed_command_line_not_mistaken(self) -> None:
+        self.assertEqual(self.mod.parse_im_pids('echo "IMPID=$(pidof im.elf)=END"\n'), [])
+
+    def test_empty_marker_and_plain(self) -> None:
+        self.assertEqual(self.mod.parse_im_pids("IMPID==END\n"), [])
+        self.assertEqual(self.mod.parse_im_pids("162\n"), ["162"])
+
+    def test_read_im_pids_retries_garbled(self) -> None:
+        answers = iter(["IMPID=1", "IMPID=162=END"])
+        sleeps = []
+        pids, _ = self.mod.read_im_pids(
+            None, "im_pid", exec_fn=lambda d, t, c: {"output": next(answers)}, sleep_fn=sleeps.append
+        )
+        self.assertEqual((pids, len(sleeps)), (["162"], 1))
+
+
 if __name__ == "__main__":
     unittest.main()

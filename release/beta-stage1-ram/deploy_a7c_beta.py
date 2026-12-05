@@ -347,6 +347,43 @@ def exec_ram_shell(dev, tag: str, cmd: str, timeout: float = 60.0) -> dict:
     return _exec_framed_shell(dev, tag, cmd, timeout)
 
 
+# Jerry fork: the camera terminal sometimes glues leftover bytes from the previous command onto
+# a reply (seen: 'rsync,noatime162'). Print the PID between markers and parse only that.
+IM_PID_CMD = 'echo "IMPID=$(pidof im.elf)=END"'
+_IM_PID_RE = re.compile(r"IMPID=([0-9 ]*)=END")
+
+
+def parse_im_pids(output: str) -> list[str]:
+    """PIDs from IM_PID_CMD output (last marker wins); falls back to bare `pidof` output."""
+    found = _IM_PID_RE.findall(output)
+    if found:
+        return found[-1].split()
+    if "IMPID=" in output:
+        return []  # marker present but mangled: treat as no answer, caller retries
+    return [p for p in output.split() if p.isdigit()]
+
+
+def read_im_pids(dev, tag: str, exec_fn=None, attempts: int = 3, delay_s: float = 1.0,
+                 sleep_fn=time.sleep) -> tuple[list[str], dict]:
+    """Ask for im.elf PIDs; retry when the answer is empty or garbled."""
+    run = exec_fn or exec_readonly_shell
+    pids: list[str] = []
+    result: dict = {}
+    for attempt in range(1, attempts + 1):
+        try:
+            result = run(dev, tag, IM_PID_CMD)
+            pids = parse_im_pids(result["output"])
+        except (TimeoutError, OSError) as exc:
+            result = {"error": repr(exc), "output": ""}
+            pids = []
+        if pids:
+            break
+        if attempt < attempts:
+            print(f"[a7c-beta] {tag}: no clean PID answer ({attempt}/{attempts}); retrying...", flush=True)
+            sleep_fn(delay_s)
+    return pids, result
+
+
 def validate_camera_preflight(preflight: dict[str, dict]) -> dict:
     kver = preflight["proc_version"]["output"]
     if EXPECTED_KERNEL_SUBSTR not in kver:
@@ -368,7 +405,7 @@ def validate_camera_preflight(preflight: dict[str, dict]) -> dict:
     if "No such file or directory" not in preload:
         raise RuntimeError(f"Unexpected persistent hook present before pure-RAM deploy:\n{preload}")
 
-    pids = [p for p in preflight["im_pid"]["output"].split() if p.isdigit()]
+    pids = parse_im_pids(preflight["im_pid"]["output"])
     if len(pids) != 1:
         raise RuntimeError(f"Expected exactly 1 im.elf PID, got: {preflight['im_pid']['output']!r}")
     im_pid = pids[0]
@@ -409,11 +446,10 @@ def _collect_live_preflight(dev) -> dict[str, dict]:
         "preload_check": exec_readonly_shell(
             dev, "preload_check", "ls -la /etc/ld.so.preload /setting/zvc 2>&1"
         ),
-        "im_pid": exec_readonly_shell(dev, "im_pid", "pidof im.elf"),
         "tmp_bt_before": exec_readonly_shell(dev, "tmp_bt_before", "ls -la /tmp_bt 2>&1"),
         "modules_before": exec_readonly_shell(dev, "modules_before", "busybox cat /proc/modules"),
     }
-    pids = [p for p in out["im_pid"]["output"].split() if p.isdigit()]
+    pids, out["im_pid"] = read_im_pids(dev, "im_pid")
     if len(pids) == 1:
         out["im_maps"] = exec_readonly_shell(dev, "im_maps", f"busybox cat /proc/{pids[0]}/maps")
     else:
@@ -434,8 +470,8 @@ def wait_for_im_pid(dev, im_pid: str, exec_fn=None, attempts: int = POST_PID_ATT
     result: dict = {}
     for attempt in range(1, attempts + 1):
         try:
-            result = run(dev, "im_pid_after", "pidof im.elf")
-            pids = [p for p in result["output"].split() if p.isdigit()]
+            result = run(dev, "im_pid_after", IM_PID_CMD)
+            pids = parse_im_pids(result["output"])
         except (TimeoutError, OSError) as exc:
             result = {"error": repr(exc)}
             pids = []
@@ -502,7 +538,7 @@ def run_session(mode: str, usb_backend: str, out_log: Path | None) -> int:
 
             if mode == "status":
                 record["status"] = {
-                    "im_pid": exec_readonly_shell(camera.dev, "im_pid", "pidof im.elf"),
+                    "im_pid": exec_readonly_shell(camera.dev, "im_pid", IM_PID_CMD),
                     "modules": exec_readonly_shell(camera.dev, "modules", "busybox cat /proc/modules"),
                     "tmp_bt": exec_readonly_shell(
                         camera.dev, "tmp_bt", "ls -la /tmp_bt /tmp_bt/mlv2 /tmp_bt/mods 2>&1"

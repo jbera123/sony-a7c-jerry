@@ -114,7 +114,7 @@ goto :result
 :camera
 echo.
 echo [camera] Running %1 ...
-powershell -NoProfile -Command "cmd /c '%PY% -u -I -B -W ignore deploy_a7c_beta.py --mode %1 --usb-backend libusb1 2>&1' | Tee-Object -FilePath '%LOG%'; exit $LASTEXITCODE"
+powershell -NoProfile -Command "cmd /c '%PY% -u -I -B -W ignore deploy_a7c_beta.py --mode %1 --usb-backend libusb1 2>&1' | Tee-Object -Variable o; $rc=$LASTEXITCODE; $o | Out-File -FilePath '%LOG%' -Encoding utf8; exit $rc"
 set RC=%ERRORLEVEL%
 exit /b %RC%
 
