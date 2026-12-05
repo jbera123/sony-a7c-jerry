@@ -52,6 +52,7 @@ Colour looks only show with USB unplugged.
 | 2 Verify | Self-test of the files on the PC | No |
 | 3 Deploy | Loads the Mods tab into camera RAM | RAM only |
 | 4 Status | Is the plugin running right now? | Reads only |
+| 5 LUTs | Packs every `.cube` file in `luts\` into `ZVC\JERRY.BIN` on the SD card | No (SD card in the PC's card reader) |
 
 ## If it fails
 - Every camera run saves its output to `redeploy_last.log`, next to the bat.
@@ -61,4 +62,9 @@ Colour looks only show with USB unplugged.
 - If it fails half-way: battery out 30 s, power on, deploy again. Never run Deploy twice on the same boot.
 
 ## Custom LUTs
-See [`docs/LUT_IMPORT_GUIDE.md`](docs/LUT_IMPORT_GUIDE.md). It covers converting a `.cube` file into the camera's format on the SD card at `/ZVC/`.
+1. Put up to 18 `.cube` files in the `luts` folder. Two test looks are included: `Mono_Green`, `Warm_Fade`.
+   The file name becomes the look's name on the camera.
+2. Put the camera's SD card in the PC's card reader, run the bat and press **5**. It finds the card, asks before writing, and checks the file after writing it.
+3. Put the card back in the camera, deploy (3), unplug USB → MENU → Mods → Look Picker → **Import** tab → `JERRY.BIN` → OK.
+
+Format details: [`docs/LUT_IMPORT_GUIDE.md`](docs/LUT_IMPORT_GUIDE.md). It covers converting a `.cube` file into the camera's format on the SD card at `/ZVC/`.

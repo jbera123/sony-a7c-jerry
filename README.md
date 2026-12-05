@@ -90,6 +90,7 @@ To give the camera back to Windows as a normal USB drive: Device Manager → lib
 | `release/beta-stage1-ram/deploy_a7c_beta.py` | The deployer (all modes) |
 | `release/beta-stage1-ram/payloads/` + `MANIFEST.sha256` | 7 locked payloads, about 144 KiB. Never edit |
 | `release/beta-stage1-ram/a7c_pack_lut_bundle.py`, `docs/LUT_IMPORT_GUIDE.md` | Convert `.cube` LUTs into SD-card `/ZVC/*.bin` |
+| `luts/` + `release/beta-stage1-ram/lut_to_sd.py` | Bat option 5. Packs `luts/*.cube` (max 18) into `<SD>:\ZVC\JERRY.BIN`; refuses non-removable drives. Agent use: `lut_to_sd.py --dry-run`, or `--drive F --yes` after the user confirms the drive |
 | `tests/test_stage1_ram_deploy.py` | Offline tests (`python -m unittest tests.test_stage1_ram_deploy`). `test_local_artifacts_match_locked_manifest` needs the gitignored `.lab/builds` and errors without it |
 | `docs/JERRY_COMBINED_NOTES.md` | How the injection works: mlv2 loader, hooks, zvc_fl4 LUT syscalls |
 | `docs/JERRY_NO_PC_OPTIONS.md` | SD-card autostart (stage 2.3) analysis. Writes flash, untested on a camera. Not for normal use |
