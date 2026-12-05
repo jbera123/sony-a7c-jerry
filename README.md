@@ -1,129 +1,104 @@
-# Sony α7C (ILCE-7C) Open Plugin Project
+# sony-a7c-jerry: RAM-only Mods tab for Sony a7C (FW 2.00)
 
-> **English users: start with [HOW_TO_USE.md](HOW_TO_USE.md)**. It's a one-click Windows deploy (`redeploy_a7c.bat`) for a7C FW 2.00, RAM only.
-> This is a fork of [waisiwei17/sony-a7c-open-plugin](https://github.com/waisiwei17/sony-a7c-open-plugin) (PolyForm Noncommercial 1.0.0, non-commercial use only).
-> The original project documentation follows below.
+Fork of [waisiwei17/sony-a7c-open-plugin](https://github.com/waisiwei17/sony-a7c-open-plugin). License: PolyForm Noncommercial 1.0.0 (non-commercial only; keep `LICENSE`, `NOTICE`).
+Humans: read [HOW_TO_USE.md](HOW_TO_USE.md). This README is written for AI agents that deploy it for a user.
+Upstream (Chinese) README: [README_UPSTREAM.zh-CN.md](README_UPSTREAM.zh-CN.md).
 
-> **官方开源发布地址**：**[https://github.com/waisiwei17/sony-a7c-open-plugin](https://github.com/waisiwei17/sony-a7c-open-plugin)**
-> **许可证**：**PolyForm Noncommercial License 1.0.0**（**严格禁止任何商业用途；任何引用/移植/转载必须明确注明本仓库出处，详见 [`LICENSE`](LICENSE) 与 [`NOTICE`](NOTICE)**）
-> **目标基线**：面向 **Sony α7C 一代（`ILCE-7C`，严格锁定原厂固件 `Ver. 2.00` / build `39119_05.2021111501`）** 的开源纯 RAM 插件工程。当前已通过 ABI 门禁、35 项 Unicorn ARMv7 仿真、整机 `qemu-a7c` 模拟及多轮真机实测验收（含全中文 UI、6 轴实时微调与 SD 卡 `/ZVC/*.bin` 开源 `.cube` 滤镜热导入）。
+## 1. What it does (facts, do not re-verify)
+- Loads a **Mods** menu tab into the running camera app (`im.elf`): touch for all menus, plus 18 film looks / LUT tuning / SD-card LUT import.
+- **RAM only.** Files go to `/tmp_bt` (1 MiB tmpfs). Hooks live in process memory. Nothing is written to flash.
+  Power-off loses everything, so deploy again after every boot. Battery out 30 s = stock camera.
+- Works through Sony's USB service mode (Sony-PMCA-RE, vendored in `release/beta-stage1-ram/vendor_usb/`). No firmware update, no Sony app.
+- Tested on a real ILCE-7C FW 2.00 from Windows 11 with **libusbK + `--usb-backend libusb1`**.
+  Upstream docs say libusb-win32 / libusb0. On this fork's test PC that route failed, so use libusbK.
 
----
+## 2. Hard requirements: check them, and stop if any one fails
+| Requirement | How to check |
+|---|---|
+| Camera is ILCE-7C (first gen) | Ask the user |
+| Firmware exactly 2.00 (`/version.txt` = `39119_05.2021111501`) | The tool checks this twice and aborts otherwise. Never bypass the check |
+| Windows host, Python 3.10+ on PATH | `python --version` |
+| Bluetooth ON, Airplane Mode OFF in the camera (otherwise `/tmp_bt` is not mounted) | Ask the user. Mode `check-only` verifies it |
+| USB Connection = Mass Storage, direct cable | Ask the user |
+| libusbK driver bound to **054C:0D29** and **054C:0336** (Zadig, one time) | Mode `check-only` succeeds |
 
-## 🚀 想直接体验测试？不用克隆整个仓库！
+## 3. Safety rules for agents
+1. **Get the user's confirmation before every camera command** (`check-only`, `status`, `deploy`).
+   They need the camera on and plugged in, and cannot touch it while a command runs.
+2. Run **one** USB session at a time. Never run two deployer processes at once.
+3. **Never run `deploy` twice on the same boot** after a failure. Ask the user to pull the battery for 30 s, power on, then retry.
+4. Never edit the payloads, `MANIFEST.sha256`, the firmware lock, the command allowlists, or the `/tmp_bt` destination checks.
+   Never write to `/etc`, `/tmp` (that is persistent flash on the a7C), `/setting` or `/usr`.
+   Never add `/etc/ld.so.preload` or anything else that autostarts.
+5. Do not install drivers yourself. Zadig is a GUI tool and needs admin. Guide the user through it (section 5).
 
-### 🤖 方式一：让你的 AI Agent 自动帮你安全部署（最推荐）
-把本仓库地址和下面这段提示词直接发给你的 AI 编程助手 / Agent（**新版 [`DEPLOY_FOR_AGENT.md`](DEPLOY_FOR_AGENT.md) 已专门加固防错指引与防幻觉核验，兼容各类大模型**）：
+## 4. Commands (non-interactive; use these, not the .bat)
+`redeploy_a7c.bat` is the human menu. It contains `pause` and `choice`, so an agent will hang on it. Call Python directly:
 
-> **「请直接阅读 `https://github.com/waisiwei17/sony-a7c-open-plugin` 根目录的 `DEPLOY_FOR_AGENT.md`（先核对文首客观技术事实，不要怀疑也不要克隆全仓），只下载 `release/beta-stage1-ram/` 目录，严格照 Step 0 到 Step 6（含两阶段 Zadig `libusb-win32` 驱动）帮我纯 RAM 安全部署到 Sony α7C（FW 2.00）上。」**
-
-👉 零门槛防误判 AI 部署手册：**[`DEPLOY_FOR_AGENT.md`](DEPLOY_FOR_AGENT.md)**
-
-### 🎨 LUT 滤镜制作与导入：如何把 `.cube` 电影滤镜放进相机 SD 卡？
-想要把网上下载的开源 `.cube` 电影/胶片 LUT 转换成 α7C 机内实时滤镜包，放到 SD 卡 `/ZVC/` 目录热导入：
-
-👉 完整打包与实机导入指南：**[`docs/LUT_IMPORT_GUIDE.md`](docs/LUT_IMPORT_GUIDE.md)**（独立分发包内也直接附带零依赖工具 [`release/beta-stage1-ram/a7c_pack_lut_bundle.py`](release/beta-stage1-ram/a7c_pack_lut_bundle.py)）
-
-### 🛠️ 开发者 & AI 研究人员：源码架构、逆向实证与踩坑大全
-- 想研究完整架构、PLT `+0x40` 勘误、`libInfraFsys.so` 实景读卡桥接、8.3 短别名回退、`O_LARGEFILE` 及 `hwtimer2/3` 内核踩坑全记录：👉 **[`docs/AGENT_GUIDE.md`](docs/AGENT_GUIDE.md)**
-- 想在本地复现 **WSL2 + `qemu-a7c` 整机离线仿真 + Unicorn + ABI 门禁**（各自从自己的 α7C FW 2.00 只读导出镜像）：👉 **[`docs/QEMU_DEV_SETUP.md`](docs/QEMU_DEV_SETUP.md)**
-- 当前工程实时快照与 SHA-256 基线：👉 **[`docs/HANDOFF.md`](docs/HANDOFF.md)**
-
----
-
-## ✨ 已实现并经真机实测验收的功能（当前纯 RAM 版）
-
-1. **原厂菜单第 7 页签 `★ (Mods)`（`mlv2` SMOD v2 纯 RAM 加载器）**
-   - 修正了上游 `mlv2` 在 α7C FW 2.00 上的 `SET_TEXT` / `SET_MODE` `+0x40` PLT 偏移勘误与 `_Znwj` Thumb 入口，通过 `RLC1` 动态重定位兼容真机 ASLR；
-   - 极简动态链接守护器 `mlv2_guard_compact.elf`（`13.4 KiB`），全部 7 份运行文件仅占 `/tmp_bt` 内存盘 **`147,232 B`（`143.8 KiB`，约 14.0%）**。
-2. **原生菜单 + 1,500+ 二级弹窗 + `Fn` 功能菜单全触屏（`MenuTouchFull.mod` v3.2）**
-   - **顶部 7 大页签无缝触控**：补齐原厂 `refreshTabsAndHeader`，切换页签时顶部图标高亮完全同步；
-   - **主菜单一步到位低延迟直达**：单击即选中并进入、宽矩形热区无死区、左右滑动翻页、右下角 `MENU ↩` 一键退出；
-   - **全品类居中黑框二级弹窗直选**：通过索尼多态虚函数 `PAS_MenuListPopup::getItemCount` 兼容 `CautionConfig.so` 全部 **1,500+ 个子类节点**（完美支持 `文件格式`、`影像尺寸`、`纵横比`、`高ISO降噪`、`白平衡`、`驱动模式`、`创意风格` 等居中弹窗整行直选、滑动与取消）；
-   - **防误触与防跨项串台保护**：`press/release` 同界面态强校验 + `180ms` `CLOCK_MONOTONIC` 切态防抖，杜绝 `动态影像1` 误跳 `4K` 或越界串台；
-   - **`Fn` 功能菜单 12 宫格触控**：基于 `viewUnified4.so` 实证 4 键状态机的 12 节点精确 BFS 寻路（任意两格 `<= 3` 键零跳错）+ `±14px` 四向无缝间隙探测 + 底部选择条滑动/步进。
-3. **全中文实时机内 LUT + 6 轴微调 + SD 卡热导入（`LookPicker.mod` v2.2.3 + MIT `zvc_fl4.ko`）**
-   - **全中文「Live-View Glass Rail」悬浮玻璃侧栏**：启用索尼原生 CJK+Latin 字体 `0x02076000`，左侧 62% 完整保留无遮挡实景取景 + 左上角状态胶囊，右侧半透明玻璃侧栏支持 `ZV`（索尼橙）/ `FILM`（富士翠绿）/ `GR`（理光钴蓝）快跳、18 档内置 LUT + `原片 A/B` 瞬时对比；
-   - **6 轴纯内存硬件级实时微调（`[微调]`）**：直调 `zvc_fl4.ko` 管线的 **对比度、高光、阴影、褪色、饱和度、强度（10%～100%）**，按槽位独立记忆且**绝不写入 `/setting/Backup.bin`**；
-   - **SD 卡 `/ZVC/*.bin` 开源 `.cube` 滤镜实时热导入（`[导入]`，真机已实测通过）**：通过运行时三重强校验的 **`libInfraFsys.so` 只读桥接 + FAT 8.3 短别名回退**，完美绕开实时取景下原厂 `mmc_drv` 独占冲突（`-EIO`）与 `PrFILE` 8.3 文件名限制，同时兼容 FAT32 / exFAT 与 `> 2 GiB` 大容量 SD 卡（`O_LARGEFILE`），支持 1–18 款自定义 LUT 打包与随时秒切、一键还原内置 18 档。
-
----
-
-## 🛡️ 安全承诺与硬性限制（必读）
-
-- **唯一锁定目标**：**仅支持 Sony α7C 一代（`ILCE-7C`）+ 原厂固件 `2.00`（`/version.txt == 39119_05.2021111501`）**。部署器内置双遍只读版本锁（`fail-closed`），版本不符自动中止，严禁强行修改跳过。
-- **纯 RAM 运行、零固件写入**：纯 RAM 模式 **只写入 `/tmp_bt`（1 MiB 内存盘）**，**绝不写入** `/usr`、`/system`、`/tmp`（α7C 上 `/tmp` 为持久闪存！）、`/setting`、`/etc/ld.so.preload` 或任何闪存分区。另请注意 `/tmp_bt` 由原厂蓝牙服务按需挂载，**部署前请先在相机开启「蓝牙功能」并关闭「飞行模式」，体验期间保持蓝牙开启**。
-- **100% 一键还原**：测试完毕或遇到任何异常，**关机并取出电池静置 30 秒以上再开机**，即可 100% 恢复纯净原厂状态。
-- **硬件客观限制**：α7C 触摸屏在索尼 RTOS `av-cam.bin` 层仅向 Linux 转发单指坐标，故支持单指点击与滑动，用户态安全插件无法实现回放双指捏合缩放。
-
----
-
-## 📁 仓库分类目录结构
-
-```text
-.
-├── README.md                    # 项目总览（本文件）
-├── DEPLOY_FOR_AGENT.md          # ⭐ 面向 AI Agent 的零失误安全部署手册（含防幻觉核验与两阶段 Zadig 指引）
-├── LICENSE                      # PolyForm Noncommercial License 1.0.0（严禁任何形式商用）
-├── NOTICE                       # 强制署名（反抄袭）与非商业声明
-├── THIRD_PARTY_NOTICES.md       # 上游 7 个开源仓库完整致谢与许可声明
-├── AGENTS.md                    # 开发者/AI 协作规范与六条生死安全红线
-├── release/                     # ⭐ 独立纯 RAM 分发包（体验测试仅需此目录！）
-│   └── beta-stage1-ram/
-│       ├── deploy_a7c_beta.py   # 独立 Fail-Closed 纯 RAM 部署器
-│       ├── a7c_pack_lut_bundle.py # 零依赖 .cube 转 ZVLOOK01 .bin 打包工具
-│       ├── DEPLOY_FOR_AGENT.md  # 同根目录 Agent 部署手册
-│       ├── MANIFEST.sha256      # 7 份产物精确 SHA-256 校验清单（147,232 B）
-│       ├── requirements.txt     # 极简 3 依赖（pyusb / libusb-package / pycryptodomex）
-│       ├── payloads/            # 分类产物：01_loader/ · 02_mods/ · 03_lut_kernel/
-│       └── vendor_usb/          # 内置 MIT USB 通信层（Sony-PMCA-RE + zv-e10-toolkit）
-├── src/                         # 开发者源码（Clean-Room MIT：C / ARM Thumb 汇编 / 链接脚本）
-│   ├── mlv2/                    # SMOD v2 加载底座与 mlv2_guard_compact
-│   ├── boot/                    # 阶段 2.3 -nostdlib 极简引导壳与 SD /mods/ 热加载源码（QEMU 验证完成）
-│   └── mods/
-│       ├── menu_touch_full/     # MenuTouchFull.mod v3.2 源码
-│       └── look_picker/         # LookPicker.mod v2.2.3、zvc_sd.h 3 层 SD 解析器与 zvc_ctl 源码
-├── tools/                       # 开发者工具（ELF/ABI 门禁、α7C 2.00 布局锁、打包、引导壳/WBI 工具）
-├── tests/                       # 35 项离线 + Unicorn ARMv7 仿真单元测试
-├── docs/                        # 深度文档（AGENT_GUIDE / LUT_IMPORT_GUIDE / QEMU_DEV_SETUP / HANDOFF / UPSTREAM_LICENSES）
-└── boot/                        # 阶段 2 极简引导壳预留目录
+```powershell
+cd release\beta-stage1-ram
+# one time: create the venv
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+$env:PYTHONUTF8 = "1"
+# offline self-test (no camera)
+.venv\Scripts\python.exe -I -B deploy_a7c_beta.py --mode verify-local
+# read-only camera check
+.venv\Scripts\python.exe -u -I -B deploy_a7c_beta.py --mode check-only --usb-backend libusb1
+# load the Mods tab (writes only to camera RAM)
+.venv\Scripts\python.exe -u -I -B deploy_a7c_beta.py --mode deploy --usb-backend libusb1
+# read-only: is the plugin running?
+.venv\Scripts\python.exe -u -I -B deploy_a7c_beta.py --mode status --usb-backend libusb1
 ```
+- Always pass `--usb-backend libusb1`. The default `libusb0` is upstream's route.
+- Camera modes take 30 to 90 s. Use a timeout of at least 180 s.
+- Each camera run writes a JSON audit log to `release/beta-stage1-ram/beta_logs/a7c-beta-<mode>-<time>.json`.
+  It is written on failure too, with an `"error"` key. Read it to diagnose.
+- After a deploy, the camera usually leaves USB service mode by itself. The user unplugs USB, then opens MENU → last tab (**Mods**).
+  Colour looks only render with USB unplugged.
 
-> 注：`.lab/`（个人真机备份、提取二进制、构建缓存与审计日志）、`refs/`（上游只读克隆）与 `.venv/` 均已严格写入 `.gitignore`，**本仓库不包含任何个人机身备份、序列号、证书或私有校准数据**。
+## 5. Normal agent flow
+1. `verify-local` must print `[PASS] Offline payload SHA-256`.
+2. Confirm section 2 with the user. On the first time on this PC, run the Zadig flow:
+   1. User: Zadig → Options → List All Devices → the device with ID `054C 0D29` → **libusbK** → Install.
+   2. Run `check-only`. It may fail once: the camera switches to `054C 0336`, which has no driver yet.
+   3. User: Zadig → `054C 0336` → **libusbK** → Install.
+3. Run `check-only`. Success prints `/version.txt verified twice`, `Preflight PASS`, and `[PASS] Stage 1 Beta check-only complete.`
+4. The user power-cycles the camera if it was deployed or failed earlier on this boot. Then run `deploy`.
+5. Success needs all of these lines: `INSTALL_RC=0`, `MLV2_RESULT=0`, `Post-deploy health PASS`, `[PASS] Stage 1 Beta deploy complete.`
+6. Ask the user to unplug USB and confirm the **Mods** tab appears.
 
----
+## 6. Error → action
+| Output contains | Meaning | Action |
+|---|---|---|
+| `No Sony camera found in Mass Storage (054C:0D29) or Service Mode (054C:0336)` | No device, or no driver bound | Check the cable, USB Connection = Mass Storage and the camera is on. Redo Zadig for both IDs with **libusbK** |
+| `/tmp_bt is NOT mounted as rw tmpfs` | Bluetooth is off | User: Bluetooth ON, Airplane OFF, wait 5 s, retry |
+| `FIRMWARE LOCK MISMATCH` | Firmware is not 2.00 | Stop. Unsupported. Do not modify the lock |
+| `Unexpected persistent hook present` | `/etc/ld.so.preload` or `/setting/zvc` exists (another tool installed autostart) | Stop. Tell the user; this deployer refuses on purpose |
+| `Expected exactly 1 im.elf PID` | Garbled terminal reply, or the camera app restarted | User power-cycles (battery out 30 s), retry once |
+| `mlv2 v2 hooks already installed; skipping install.` | Already deployed this boot | OK. The Mods tab should already be there |
+| `im.elf PID changed during deploy` after `INSTALL_RC=0` | Usually a false alarm. The fork retries 5× first | User unplugs and checks for Mods. Do not re-run on this boot |
+| `Unexpected im.elf hook/cave state (fail-closed)` | Unknown leftover state | Battery out 30 s, then retry. If it repeats, stop |
+| `Timed out waiting for shell frame` / I/O error | USB session dropped | Battery out 30 s, replug, retry once |
 
-## 🗺️ 开发路线图
+To give the camera back to Windows as a normal USB drive: Device Manager → libusbK devices → uninstall the ILCE-7C with "delete driver" → replug.
 
-- [x] **阶段 0**：环境与 ABI 门禁（`verify_elf_abi.py`）、真机只读体检与全量备份、`qemu-a7c` 离线启动闭环
-- [x] **阶段 1（纯 RAM MVP）**：纯 RAM `mlv2` 第 7 页签 + `MenuTouchFull` v3.2 全触控 + `LookPicker` 18 档实时 LUT（真机验收通过）
-- [x] **阶段 2.1 & 2.2（实时微调 + SD 热导入 — 当前纯 RAM 版已包含）**：全中文 UI + 6 轴硬件级实时微调（绝不写 `Backup.bin`）+ SD 卡 `/ZVC/*.bin` 只读热导入（`libInfraFsys.so` 桥接 + 8.3 短名回退 + `O_LARGEFILE`）+ `.cube` 转包 CLI（**真机实测通过**）
-- [ ] **阶段 2.3（机身引导壳 + SD `/mods/` 热更新）**：`src/boot/`（含无卡跳过、`A7C_OFF` 熔断、`boot.guard`、`CPU 0` 定时器亲和修复与 WBI 检查）已通过 `qemu-a7c` Case A/B/C/D 自动冷启动终验，待补齐真机 `SD_O_LARGEFILE` QEMU 复核与人工双确认验收
-- [ ] **阶段 3（扩展 `.mod`）**：独立 `.mod` 扩展（`SilentShutterUnlock`、11-bit LCD 屏显校色、构图遮罩、实验性 `FocusBracket` 等）
+## 7. Repo map
+| Path | What |
+|---|---|
+| `redeploy_a7c.bat` | Human menu: 1 Check, 2 Verify, 3 Deploy, 4 Status. Saves `redeploy_last.log` |
+| `release/beta-stage1-ram/deploy_a7c_beta.py` | The deployer (all modes) |
+| `release/beta-stage1-ram/payloads/` + `MANIFEST.sha256` | 7 locked payloads, about 144 KiB. Never edit |
+| `release/beta-stage1-ram/a7c_pack_lut_bundle.py`, `docs/LUT_IMPORT_GUIDE.md` | Convert `.cube` LUTs into SD-card `/ZVC/*.bin` |
+| `tests/test_stage1_ram_deploy.py` | Offline tests (`python -m unittest tests.test_stage1_ram_deploy`). `test_local_artifacts_match_locked_manifest` needs the gitignored `.lab/builds` and errors without it |
+| `docs/JERRY_COMBINED_NOTES.md` | How the injection works: mlv2 loader, hooks, zvc_fl4 LUT syscalls |
+| `docs/JERRY_NO_PC_OPTIONS.md` | SD-card autostart (stage 2.3) analysis. Writes flash, untested on a camera. Not for normal use |
+| `AGENTS.md`, `DEPLOY_FOR_AGENT.md` | Upstream engineering rules and deploy guide (Chinese). Section 1 of this README overrides their USB driver choice |
+| `src/`, `boot/`, `tools/` | Upstream sources and dev tools (cross-compile, QEMU, stage 2). Not needed to deploy |
 
----
-
-## 🙏 致谢（Acknowledgements）
-
-本项目站在诸多优秀开源相机研究项目的肩膀上，谨向以下 **全部 7 个上游参考仓库** 及其贡献者致以诚挚谢意（完整 Commit 与原始许可文本见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 与 [`docs/UPSTREAM_LICENSES.md`](docs/UPSTREAM_LICENSES.md)）：
-
-- **[ivica00/bionz-x-research](https://github.com/ivica00/bionz-x-research)**（MIT / 宿主机 `qemu-a7c` GPL-2.0）— SMOD v2 / `mlv2` 模块化加载架构、`MenuTouchFull` 与引导壳思路及 `qemu-a7c` 仿真沙盒
-- **[harrisonzhenghanyu-web/a7c-look-picker](https://github.com/harrisonzhenghanyu-web/a7c-look-picker)**（PolyForm NC 1.0.0；`vendor/zvc_fl4.ko` 为 MIT）— α7C FW 2.00 实机验证的 `zvc_fl4.ko` 与实时 LUT 浮层思路
-- **[dino2048/ZV-E10-Custom-LUT](https://github.com/dino2048/ZV-E10-Custom-LUT)**（GPL-3.0；早期 MIT 分支衍生出 `zvc_fl4.ko`）— `zvc_fl4` 实时色彩管线协议、实时微调、`/ZVC/` 热导入与 WBI 工程文档思路
-- **[dino2048/zv-e10-toolkit](https://github.com/dino2048/zv-e10-toolkit)**（MIT）— Windows Sony USB Service Mode 长度分帧修复（`zve10_senser.py`）与单线程安全会话规范
-- **[ma1co/Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE)**（MIT）— Sony USB Service Mode 与 `FileControl` 底层通信协议
-- **[nolan2628/ZVE10-Plugin](https://github.com/nolan2628/ZVE10-Plugin)**（GPL-3.0）— Cortex-A5 `softfp` / `GLIBC` ABI 校验门禁设计参考
-- **[PCIEARIA/A6400-Extra-Menu](https://github.com/PCIEARIA/A6400-Extra-Menu)**（PolyForm NC 1.0.0，`Required Notice: Copyright 2026 A6400 Extra-Menu contributors.`）— BIONZ X 原生菜单与纯 RAM 注入早期经验参考
-
----
-
-## ⚖️ 许可证、严禁商用与防抄袭强制署名要求（必读）
-
-- **严格禁止任何形式商用**：本项目原创代码、逆向结论、文档、UI 设计与分发包依据 **[PolyForm Noncommercial License 1.0.0](LICENSE)** 发布，**明确禁止一切商业用途**（含收费代装/远程付费协助、闲鱼/拼多多/淘宝售卖、付费网盘或付费群分发、有偿课程/软硬件捆绑、商业引流赠品等）。
-- **防止抄袭 — 引用与转载必须明确注明本仓库**：依据 [`LICENSE`](LICENSE)（`Notices` 条款）与 [`NOTICE`](NOTICE)，任何个人、媒体、视频博主或开源项目在引用、Fork、移植、二次开发、搬运或使用本项目任何研究成果（包括但不限于 `libInfraFsys.so` 三重校验桥接、`PrFILE` 8.3 短名回退、`O_LARGEFILE` 大卡修复、`SET_TEXT/SET_MODE +0x40` 勘误、`MenuTouchFull` v3.2 弹窗/BFS 机制、`hwtimer2/3` CPU 0 亲和修复、文档及二进制产物）时，**必须在显眼位置注明本仓库出处链接并完整保留 `LICENSE`、`NOTICE` 与 `THIRD_PARTY_NOTICES.md`**，不得隐去或冒充原创。标准引用模板：
-  ```text
-  基于开源项目：sony-a7c-open-plugin（非商业开源）
-  项目地址：https://github.com/waisiwei17/sony-a7c-open-plugin
-  许可证：PolyForm Noncommercial 1.0.0（严禁商用，保留原作者署名）
-  ```
-- **免责声明**：Sony / α7C / ILCE-7C 为 Sony Corporation 注册商标。本项目与索尼公司无关，使用者须自行了解风险并严格遵循安全指引。
+## 8. Fork changes vs upstream
+- `redeploy_a7c.bat` menu, plus a UTF-8 run log.
+- `requirements.txt` lists all the imports the vendored USB layer needs.
+- The post-deploy `pidof` check retries instead of failing on one empty answer.
+- The im.elf PID is read as `IMPID=<pid>=END` so terminal noise can't corrupt it.
+- The audit log is also saved on failure.
