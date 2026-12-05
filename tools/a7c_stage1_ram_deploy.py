@@ -107,8 +107,8 @@ STAGE1_ARTIFACTS: tuple[ArtifactSpec, ...] = (
         rel_src=".lab/builds/look-a7c/LookPicker.mod",
         camera_dest="/tmp_bt/mods/LookPicker.mod",
         mode="644",
-        expected_bytes=62988,
-        expected_sha256="98bbd5ca9f86ea3371e06097e3d9a248714c8ed548eb6c9499f42d87fef33b2d",
+        expected_bytes=63044,
+        expected_sha256="bf314194e31453c208f35971b8f7682c0423f1df495a5c0f5e61dc445fbe8bba",
     ),
     ArtifactSpec(
         rel_src="refs/a7c-look-picker/vendor/zvc_fl4.ko",

@@ -619,6 +619,10 @@ static int32_t zvc_apply_slot(volatile struct lp_state *s, int32_t slot) {
 __attribute__((noinline))
 static int32_t lp_hot_swap_catalog(volatile struct lp_state *s, const uint8_t *bundle_buf,
                                    uint32_t count, uint32_t new_digest) {
+    if (s->catalog_ready && s->cur_digest == new_digest && s->active_count == (int32_t)count &&
+        zvc_write_reg(ZVC_FD_CATALOG, s->cur_digest, ZVC_CATALOG_VERIFY) == 0) {
+        return zvc_write_reg(ZVC_FD_APPLY, ZVC_NEUTRAL_WORD, 0u);
+    }
     int32_t is_hot = (s->catalog_ready && zvc_write_reg(ZVC_FD_CATALOG, s->cur_digest, ZVC_CATALOG_VERIFY) == 0);
     if (is_hot) {
         int32_t rc = zvc_write_reg(ZVC_FD_CATALOG, s->cur_digest, 0x200u + count);
@@ -1309,7 +1313,8 @@ static void lp_import_pack(volatile struct lp_state *s, int32_t pack_idx) {
     if (pack_idx <= 0) {
         int32_t rc = lp_hot_swap_catalog(s, 0, ZVC_LOOK_COUNT, ZVC_CATALOG_DIGEST);
         if (rc != 0) {
-            str_append((char *)s->pack_banner, 0, 36, rc == -12 ? "切换次数已满" : "恢复默认失败");
+            str_append((char *)s->pack_banner, 0, 36,
+                       (rc == -28 || rc == -12) ? "已满8次上限,需重启" : "恢复默认失败");
             lp_log("pack_rst_err", (uint32_t)rc);
             lp_draw(s);
             return;
@@ -1362,7 +1367,8 @@ static void lp_import_pack(volatile struct lp_state *s, int32_t pack_idx) {
     int32_t hrc = lp_hot_swap_catalog(s, buf, cnt, fcrc);
     if (hrc != 0) {
         zsd_munmap_anon(buf, 65536u);
-        str_append((char *)s->pack_banner, 0, 36, hrc == -12 ? "切换次数已满" : "内核加载失败");
+        str_append((char *)s->pack_banner, 0, 36,
+                   (hrc == -28 || hrc == -12) ? "已满8次上限,需重启" : "内核加载失败");
         lp_log("pack_swp_err", (uint32_t)hrc);
         lp_draw(s);
         return;

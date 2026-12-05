@@ -204,6 +204,7 @@ wsl -d A7C-Ubuntu-24.04 bash -lc "cd /mnt/e/AI/Antigravity/a7c && bash src/mlv2/
   2. `sc3(4, 0x7E5E, 0x200u + N, 0)`（开启 `N = 1..18` 个新包暂存）
   3. 循环 `N` 次 `sc3(4, 0x7E5C, (long)pkt_i, 2048)`
   4. `sc3(4, 0x7E5E, 0x240, 0)` 校验，通过后 `sc3(4, 0x7E5E, 0x260, 0)` 原子提交（若任意步失败执行 `0x261` 回滚保留原目录）。
+- **已知内核硬上限（GitHub Issue #2 反汇编实证）**：预编译 MIT [`zvc_fl4.ko`](../refs/a7c-look-picker/vendor/zvc_fl4.ko) 的 `zvc_write_hook` 在 `0x0bd4` 处检查 `hot_grid_banks` 计数器（`cmp r3, #7; bhi 0xf8c -> mvn r0, #0x1b = -28 / -ENOSPC`）：当包内含有 3D 残差网格（`grid_enabled != 0`）时，每次 `0x240` 都会 `vmalloc` 新网格缓冲并在 `0x260` 递增 `hot_grid_banks`（为防止实时取景 ISP 读到被 `vfree` 的旧缓冲，旧块刻意不释放），故**单次开机仅允许热切换 8 次不同 3D 网格包**，第 9 次必返 `-28 (-ENOSPC)`。`LookPicker.mod` 已在 `lp_hot_swap_catalog()` 跳过同 `cur_digest` 重复热切并在前端识别 `-28` 提示 `已满8次上限,需重启`；彻底解除需后续 Clean-Room 重构双缓冲（Ping-Pong 复用槽位）α7C `zvc_fl4.ko`。
 
 ---
 
