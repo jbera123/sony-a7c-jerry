@@ -29,7 +29,7 @@ https://github.com/waisiwei17/sony-a7c-open-plugin
    - 逆向实证与踩坑结论：
      * Sony α7C FW 2.00 (`39119_05.2021111501`) PLT `+0x40` 偏移勘误（`SET_TEXT`/`SET_MODE`）、`REF_OP_NEW` Thumb bit 0 及全物理键码 `-0x10` 映射；
      * `MenuTouchFull` v3.2 居中弹窗 1,500+ 子类多态计数（`PAS_MenuListPopup::getItemCount`）、`180ms` 切态防抖与 `ViewFnMenu` 12 宫格 BFS 状态机；
-     * `LookPicker` v2.2.2 跨线程 UI 队列、全中文 `0x02076000` 字库、`zvc_fl4.ko` 6 轴硬件打包字与 `slot==0` 中性字陷阱；
+     * `LookPicker` v2.2.3 跨线程 UI 队列、全中文 `0x02076000` 字库、`zvc_fl4.ko` 6 轴硬件打包字与 `slot==0` 中性字陷阱；
      * 实景 SD `/ZVC/` 只读热导入三层架构：`O_LARGEFILE (0x20000)` 大卡修复、实景下绕开 `mmc_drv` 独占的 `libInfraFsys.so` 运行时三重强校验桥接、以及 `PrFILE` `Fsys_Open` FAT 8.3 短文件名回退；
      * Linux `3.0.27` `hwtimer2/3` 导致 `hrtimer_nanosleep` 跨核挂死的 CPU 0 `sched_setaffinity(241)` 方案与 `/proc/self/mounts` + `wait_im_settled` 引导壳机制。
    - 文档、教程与设计：全中文「Live-View Glass Rail」UI 布局、`DEPLOY_FOR_AGENT.md`、`docs/` 技术手册及 `release/` 分发器。

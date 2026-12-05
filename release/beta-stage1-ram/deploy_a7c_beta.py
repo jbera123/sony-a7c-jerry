@@ -8,7 +8,7 @@ Safety invariants (fail-closed):
   1. Pure RAM ONLY: writes ONLY into /tmp_bt (verified 1024 KiB RAM tmpfs).
      ZERO writes to /usr, /system, /tmp (persistent eMMC!), /setting, /etc, or flash.
   2. Double /version.txt == 39119_05.2021111501 firmware lock before any shell action.
-  3. Exact SHA-256 + byte-length verification on all 7 local payloads (147,200 B = 143.8 KiB <= 256 KiB).
+  3. Exact SHA-256 + byte-length verification on all 7 local payloads (147,176 B = 143.7 KiB <= 256 KiB).
   4. Single persistent, single-threaded USB Service Mode session.
   5. Immediate byte-for-byte FileControl READ verification after every WRITE to /tmp_bt.
   6. Read-only `mlv2_guard check` (zero freeze) verified before `mlv2_guard install`.
@@ -17,7 +17,7 @@ Safety invariants (fail-closed):
 Modes:
   --mode verify-local   Offline SHA-256 + USB dependency self-check (ZERO camera contact)
   --mode check-only     Read-only camera firmware & environment check (ZERO writes to camera)
-  --mode deploy         Pure-RAM deploy into /tmp_bt (MenuTouchFull v3.2 + LookPicker v2.2.2 Chinese UI / 6-axis tuning / SD /ZVC/ LUT hot-import)
+  --mode deploy         Pure-RAM deploy into /tmp_bt (MenuTouchFull v3.2 + LookPicker v2.2.3 Chinese UI / 6-axis tuning / SD /ZVC/ LUT hot-import)
   --mode status         Read-only dump of /tmp_bt status & logs
 """
 from __future__ import annotations
@@ -85,7 +85,7 @@ class PayloadSpec:
     expected_sha256: str
 
 
-# Locked Stage 1 Beta manifest (total = 147,200 B = 143.8 KiB)
+# Locked Stage 1 Beta manifest (total = 147,176 B = 143.7 KiB)
 BETA_PAYLOADS: tuple[PayloadSpec, ...] = (
     PayloadSpec(
         rel_src="payloads/01_loader/mlv2_guard_compact.elf",
@@ -119,8 +119,8 @@ BETA_PAYLOADS: tuple[PayloadSpec, ...] = (
         rel_src="payloads/02_mods/LookPicker.mod",
         camera_dest="/tmp_bt/mods/LookPicker.mod",
         mode="644",
-        expected_bytes=63012,
-        expected_sha256="138f321b515e94fabe11bc4a4ee379c66fbdaf1cf119f999aebb8e88dfaa3d6a",
+        expected_bytes=62988,
+        expected_sha256="98bbd5ca9f86ea3371e06097e3d9a248714c8ed548eb6c9499f42d87fef33b2d",
     ),
     PayloadSpec(
         rel_src="payloads/03_lut_kernel/zvc_fl4.ko",

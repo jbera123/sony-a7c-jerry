@@ -6,7 +6,7 @@ Strictly enforces AGENTS.md Redlines 1, 2, 3, 4, 5:
     /usr, /system, /tmp (persistent eMMC!), /setting, /etc/ld.so.preload, or flash.
   - Double /version.txt == 39119_05.2021111501 lock (fail-closed).
   - Exact host-side SHA-256 + byte-length lock on all 7 verified Stage 1 artifacts
-    (total 130,160 B = 127.1 KiB <= 256 KiB budget).
+    (total 147,176 B = 143.7 KiB <= 256 KiB budget).
   - Single persistent, single-threaded USB Service Mode session (libusb-win32 + length framing).
   - Byte-for-byte FileControl READ verification after every FileControl WRITE to /tmp_bt.
   - Smoke-tests mlv2_guard dynamic linking (`fnv`) and read-only `mlv2_guard check` (zero freeze)
@@ -107,8 +107,8 @@ STAGE1_ARTIFACTS: tuple[ArtifactSpec, ...] = (
         rel_src=".lab/builds/look-a7c/LookPicker.mod",
         camera_dest="/tmp_bt/mods/LookPicker.mod",
         mode="644",
-        expected_bytes=63012,
-        expected_sha256="138f321b515e94fabe11bc4a4ee379c66fbdaf1cf119f999aebb8e88dfaa3d6a",
+        expected_bytes=62988,
+        expected_sha256="98bbd5ca9f86ea3371e06097e3d9a248714c8ed548eb6c9499f42d87fef33b2d",
     ),
     ArtifactSpec(
         rel_src="refs/a7c-look-picker/vendor/zvc_fl4.ko",

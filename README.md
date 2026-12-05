@@ -2,7 +2,7 @@
 
 > **官方开源发布地址**：**[https://github.com/waisiwei17/sony-a7c-open-plugin](https://github.com/waisiwei17/sony-a7c-open-plugin)**
 > **许可证**：**PolyForm Noncommercial License 1.0.0**（**严格禁止任何商业用途；任何引用/移植/转载必须明确注明本仓库出处，详见 [`LICENSE`](LICENSE) 与 [`NOTICE`](NOTICE)**）
-> **目标基线**：面向 **Sony α7C 一代（`ILCE-7C`，严格锁定原厂固件 `Ver. 2.00` / build `39119_05.2021111501`）** 的开源纯 RAM 插件工程。当前已通过 ABI 门禁、34 项 Unicorn ARMv7 仿真、整机 `qemu-a7c` 模拟及**多轮真机实测验收（含全中文 UI、6 轴实时微调与 SD 卡 `/ZVC/*.bin` 开源 `.cube` 滤镜热导入）**。
+> **目标基线**：面向 **Sony α7C 一代（`ILCE-7C`，严格锁定原厂固件 `Ver. 2.00` / build `39119_05.2021111501`）** 的开源纯 RAM 插件工程。当前已通过 ABI 门禁、35 项 Unicorn ARMv7 仿真、整机 `qemu-a7c` 模拟及多轮真机实测验收（含全中文 UI、6 轴实时微调与 SD 卡 `/ZVC/*.bin` 开源 `.cube` 滤镜热导入）。
 
 ---
 
@@ -31,14 +31,14 @@
 
 1. **原厂菜单第 7 页签 `★ (Mods)`（`mlv2` SMOD v2 纯 RAM 加载器）**
    - 修正了上游 `mlv2` 在 α7C FW 2.00 上的 `SET_TEXT` / `SET_MODE` `+0x40` PLT 偏移勘误与 `_Znwj` Thumb 入口，通过 `RLC1` 动态重定位兼容真机 ASLR；
-   - 极简动态链接守护器 `mlv2_guard_compact.elf`（`13.4 KiB`），全部 7 份运行文件仅占 `/tmp_bt` 内存盘 **`147,200 B`（`143.8 KiB`，约 14.0%）**。
+   - 极简动态链接守护器 `mlv2_guard_compact.elf`（`13.4 KiB`），全部 7 份运行文件仅占 `/tmp_bt` 内存盘 **`147,176 B`（`143.7 KiB`，约 14.0%）**。
 2. **原生菜单 + 1,500+ 二级弹窗 + `Fn` 功能菜单全触屏（`MenuTouchFull.mod` v3.2）**
    - **顶部 7 大页签无缝触控**：补齐原厂 `refreshTabsAndHeader`，切换页签时顶部图标高亮完全同步；
    - **主菜单一步到位低延迟直达**：单击即选中并进入、宽矩形热区无死区、左右滑动翻页、右下角 `MENU ↩` 一键退出；
    - **全品类居中黑框二级弹窗直选**：通过索尼多态虚函数 `PAS_MenuListPopup::getItemCount` 兼容 `CautionConfig.so` 全部 **1,500+ 个子类节点**（完美支持 `文件格式`、`影像尺寸`、`纵横比`、`高ISO降噪`、`白平衡`、`驱动模式`、`创意风格` 等居中弹窗整行直选、滑动与取消）；
    - **防误触与防跨项串台保护**：`press/release` 同界面态强校验 + `180ms` `CLOCK_MONOTONIC` 切态防抖，杜绝 `动态影像1` 误跳 `4K` 或越界串台；
    - **`Fn` 功能菜单 12 宫格触控**：基于 `viewUnified4.so` 实证 4 键状态机的 12 节点精确 BFS 寻路（任意两格 `<= 3` 键零跳错）+ `±14px` 四向无缝间隙探测 + 底部选择条滑动/步进。
-3. **全中文实时机内 LUT + 6 轴微调 + SD 卡热导入（`LookPicker.mod` v2.2.2 + MIT `zvc_fl4.ko`）**
+3. **全中文实时机内 LUT + 6 轴微调 + SD 卡热导入（`LookPicker.mod` v2.2.3 + MIT `zvc_fl4.ko`）**
    - **全中文「Live-View Glass Rail」悬浮玻璃侧栏**：启用索尼原生 CJK+Latin 字体 `0x02076000`，左侧 62% 完整保留无遮挡实景取景 + 左上角状态胶囊，右侧半透明玻璃侧栏支持 `ZV`（索尼橙）/ `FILM`（富士翠绿）/ `GR`（理光钴蓝）快跳、18 档内置 LUT + `原片 A/B` 瞬时对比；
    - **6 轴纯内存硬件级实时微调（`[微调]`）**：直调 `zvc_fl4.ko` 管线的 **对比度、高光、阴影、褪色、饱和度、强度（10%～100%）**，按槽位独立记忆且**绝不写入 `/setting/Backup.bin`**；
    - **SD 卡 `/ZVC/*.bin` 开源 `.cube` 滤镜实时热导入（`[导入]`，真机已实测通过）**：通过运行时三重强校验的 **`libInfraFsys.so` 只读桥接 + FAT 8.3 短别名回退**，完美绕开实时取景下原厂 `mmc_drv` 独占冲突（`-EIO`）与 `PrFILE` 8.3 文件名限制，同时兼容 FAT32 / exFAT 与 `> 2 GiB` 大容量 SD 卡（`O_LARGEFILE`），支持 1–18 款自定义 LUT 打包与随时秒切、一键还原内置 18 档。
@@ -69,7 +69,7 @@
 │       ├── deploy_a7c_beta.py   # 独立 Fail-Closed 纯 RAM 部署器
 │       ├── a7c_pack_lut_bundle.py # 零依赖 .cube 转 ZVLOOK01 .bin 打包工具
 │       ├── DEPLOY_FOR_AGENT.md  # 同根目录 Agent 部署手册
-│       ├── MANIFEST.sha256      # 7 份产物精确 SHA-256 校验清单（147,200 B）
+│       ├── MANIFEST.sha256      # 7 份产物精确 SHA-256 校验清单（147,176 B）
 │       ├── requirements.txt     # 极简 3 依赖（pyusb / libusb-package / pycryptodomex）
 │       ├── payloads/            # 分类产物：01_loader/ · 02_mods/ · 03_lut_kernel/
 │       └── vendor_usb/          # 内置 MIT USB 通信层（Sony-PMCA-RE + zv-e10-toolkit）
@@ -78,9 +78,9 @@
 │   ├── boot/                    # 阶段 2.3 -nostdlib 极简引导壳与 SD /mods/ 热加载源码（QEMU 验证完成）
 │   └── mods/
 │       ├── menu_touch_full/     # MenuTouchFull.mod v3.2 源码
-│       └── look_picker/         # LookPicker.mod v2.2.2、zvc_sd.h 3 层 SD 解析器与 zvc_ctl 源码
+│       └── look_picker/         # LookPicker.mod v2.2.3、zvc_sd.h 3 层 SD 解析器与 zvc_ctl 源码
 ├── tools/                       # 开发者工具（ELF/ABI 门禁、α7C 2.00 布局锁、打包、引导壳/WBI 工具）
-├── tests/                       # 34 项离线 + Unicorn ARMv7 仿真单元测试
+├── tests/                       # 35 项离线 + Unicorn ARMv7 仿真单元测试
 ├── docs/                        # 深度文档（AGENT_GUIDE / LUT_IMPORT_GUIDE / QEMU_DEV_SETUP / HANDOFF / UPSTREAM_LICENSES）
 └── boot/                        # 阶段 2 极简引导壳预留目录
 ```

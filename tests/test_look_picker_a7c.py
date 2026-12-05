@@ -585,6 +585,7 @@ class TestLookPickerA7C(unittest.TestCase):
             "mmap_next": 0x10000000,
             "mmap_allocs": {},
             "sd_writes_seen": [],
+            "opened_paths": [],
         }
 
         def read_cstr(u, p):
@@ -711,6 +712,7 @@ class TestLookPickerA7C(unittest.TestCase):
                 if path == "/tmp_bt/mods/look_picker.log":
                     u.reg_write(A.UC_ARM_REG_R0, (-2) & 0xFFFFFFFF)
                     return
+                state["opened_paths"].append(path)
                 if (r1 & 3) != 0:
                     state["sd_writes_seen"].append((path, r1))
                     u.reg_write(A.UC_ARM_REG_R0, (-30) & 0xFFFFFFFF)
@@ -1174,18 +1176,26 @@ class TestLookPickerA7C(unittest.TestCase):
         self.assertEqual(state["applied"][-1], (ZVC_NEUTRAL_WORD, 3))
         self.assertTrue(any("SD | 自定义三 100%" in t for t in state["texts"].values()))
 
-        # v2.2.1 physical-button navigation: [滤镜](sel=3) -> OK -> [微调] -> OK -> [导入] -> LEFT -> [滤镜]
+        # v2.2.3 physical-button navigation: [滤镜](sel=3) -> OK -> [微调] -> OK confirms & closes (NO SD scan!)
         self.assertEqual(send_event(KEY_ENTER_PRESS), 0)
         self.assertEqual(send_event(KEY_ENTER_REL), 0)
         call(tick_fn, ticker_obj)
         self.assertTrue(any("/6" in t for t in state["texts"].values()))
+        self.assertEqual(state["layer_active"][LAYER_UI], 1)
+
+        opens_before_tune_ok = len(state["opened_paths"])
         self.assertEqual(send_event(KEY_ENTER_PRESS), 0)
         self.assertEqual(send_event(KEY_ENTER_REL), 0)
         call(tick_fn, ticker_obj)
-        self.assertTrue(any("SD /ZVC/ 导入" in t for t in state["texts"].values()))
-        self.assertEqual(send_event(KEY_LEFT_PRESS), 0)
-        call(tick_fn, ticker_obj)
+        self.assertEqual(state["layer_active"][LAYER_UI], 0)
+        self.assertEqual(state["opened_paths"][opens_before_tune_ok:], [])
+
+        # Reopen via 1-click lp_life(1), verify custom pack preserved, then arm touch and enter [导入]
+        self.assertEqual(call(mod_base + (mod["on_off"] & ~1), 1), 0)
+        self.assertEqual(state["layer_active"][LAYER_UI], 1)
         self.assertTrue(any("SD 滤镜包" in t for t in state["texts"].values()))
+        state["mouse_state"] = 6
+        call(tick_fn, ticker_obj)
 
         # Restore built-in 18 default pack via [导入] -> row 0 (00 内置 18款默认包) -> [载入]
         tap_xy(580, 70)
@@ -1552,7 +1562,7 @@ class TestLookPickerA7C(unittest.TestCase):
                 "/proc/self/maps": (len(maps_bytes), maps_bytes),
             },
             "open_fds": {}, "next_fd": 10, "mmap_next": 0x10000000, "mmap_allocs": {},
-            "fsys_find_idx": 0, "fsys_handles": {}, "fsys_opened": [],
+            "fsys_find_idx": 0, "fsys_handles": {}, "fsys_opened": [], "blk_opens": [],
             "tick_ms": 1000,
         }
 
@@ -1679,6 +1689,7 @@ class TestLookPickerA7C(unittest.TestCase):
                     u.reg_write(A.UC_ARM_REG_R0, fd)
                     return
                 if p in state["blk_devs"]:
+                    state["blk_opens"].append(p)
                     if (r1 & 0x20000) == 0:
                         u.reg_write(A.UC_ARM_REG_R0, (-75) & 0xFFFFFFFF)
                         return
@@ -1810,6 +1821,253 @@ class TestLookPickerA7C(unittest.TestCase):
         self.assertTrue(any("02  怀旧负片" in t for t in state["texts"].values()))
         self.assertEqual(state["fsys_handles"], {})
         self.assertEqual(state["mmap_allocs"], {})
+        self.assertEqual(state["blk_opens"], [])
+
+    def test_unicorn_sd_native_fsys_missing_zvc_never_opens_raw_blk(self):
+        """Issue #1 regression: when libInfraFsys.so resolves, E1/E2/E3 must NEVER open /dev/mmca*."""
+        blob = MOD_PATH.read_bytes()
+        mod = parse_smod_v2(blob)
+        _, rels = parse_rlc1(mod["tail"])
+        libobj_base = 0x06031000
+        bias = libobj_base - REF_LIBOBJ_LO
+        mod_base = 0x04A00000
+        code_template = bytearray(mod["code"])
+        for word_ref in rels:
+            off = word_ref & 0x00FFFFFF
+            struct.pack_into("<I", code_template, off, struct.unpack_from("<I", code_template, off)[0] + bias)
+
+        fsys_prologues = {
+            0x000188A0: bytes.fromhex("26490120f8b57944"),
+            0x00018E54: bytes.fromhex("2c49f0b5044683b0"),
+            0x00018F1C: bytes.fromhex("2de9f04f0e467f49"),
+            0x00019D1C: bytes.fromhex("2de9f0438846adf5"),
+            0x00019F08: bytes.fromhex("54492de9f8430446"),
+            0x0001E410: bytes.fromhex("2de9f0430d463949"),
+        }
+        mock_fsys_head = b"\x00" * 4092 + bytes.fromhex("598f8e3b")
+        fsys_base = 0x074A5000
+        maps_bytes = (
+            f"{fsys_base:08x}-{fsys_base + 0x20000:08x} r-xp 00000000 fc:0f 54731      /usr/lib/libInfraFsys.so\n"
+        ).encode("ascii")
+
+        cases = (
+            ("missing_zvc_e2", 1, 0x80000042, "无包 E2000042"),
+            ("empty_zvc_e3", 1, 0, "无包 E3000000"),
+            ("no_card_e1", 0, 0x80000042, "无包 E1000000"),
+        )
+        for case_name, mounts_mask, ff_rc, expected_diag in cases:
+            with self.subTest(case=case_name):
+                emu = uc.Uc(uc.UC_ARCH_ARM, uc.UC_MODE_ARM)
+                enable_vfp(emu)
+                emu.mem_map(mod_base, 0x20000)
+                emu.mem_write(mod_base, bytes(code_template))
+                bss_base = mod_base + len(code_template)
+                emu.mem_map(libobj_base + 0x003E0000, 0x00060000)
+                emu.mem_map(libobj_base + 0x00610000, 0x00070000)
+                emu.mem_map(libobj_base + 0x00890000, 0x00030000)
+
+                DATA_BASE = 0x18000000
+                emu.mem_map(DATA_BASE, 0x10000)
+                WIDGET_VT_MEM = DATA_BASE + 0x100
+                on_anim_rel = libobj_base + LIBOBJ_SYMS["_ZN2ux6wgtsys10WidgetBase9onAnimateEv"]
+                struct.pack_into("<I", (buf := bytearray(44 * 4)), (2 + 32) * 4, on_anim_rel)
+                emu.mem_write(WIDGET_VT_MEM, bytes(buf))
+                WIDGET_VPTR = WIDGET_VT_MEM + 8
+
+                SYS_OBJ, KEYS_OBJ = DATA_BASE + 0x1000, DATA_BASE + 0x1100
+                LAYER_UI, LAYER_TICK = DATA_BASE + 0x1200, DATA_BASE + 0x1300
+                SP_TOP, SENTINEL = 0x20010000, 0x30000000
+                emu.mem_map(0x20000000, 0x20000)
+                emu.mem_map(SENTINEL, 0x1000)
+                emu.mem_write(SENTINEL, b"\xfe\xe7" * 8)
+
+                stub_addrs = {name: libobj_base + (off & ~1) for name, off in LIBOBJ_SYMS.items()}
+                destroy_layer_addr = libobj_base + 0x0061E7AE
+                for addr in list(stub_addrs.values()) + [destroy_layer_addr]:
+                    emu.mem_write(addr, b"\x70\x47")
+
+                emu.mem_map(fsys_base, 0x20000)
+                for off, sig in fsys_prologues.items():
+                    emu.mem_write(fsys_base + off, sig + b"\x70\x47")
+
+                state = {
+                    "staging_count": 0, "staging_slots": 0, "catalog_count": 0,
+                    "layers_by_id": {}, "texts": {}, "mouse_state": 6, "mouse_x": 0, "mouse_y": 0,
+                    "blk_devs": {"/dev/mmca1": {0: b"\x00" * 512}, "/dev/mmca": {0: b"\x00" * 512}},
+                    "vfs_files": {
+                        "/usr/lib/libInfraFsys.so": (427984, mock_fsys_head),
+                        "/proc/self/maps": (len(maps_bytes), maps_bytes),
+                    },
+                    "open_fds": {}, "next_fd": 10, "mmap_next": 0x10000000, "mmap_allocs": {},
+                    "blk_opens": [], "tick_ms": 1000,
+                }
+
+                def read_cstr(u, p):
+                    return bytes(u.mem_read(p, 128)).split(b"\0", 1)[0].decode("utf-8", "replace")
+
+                def write_non_bin_dta(u, dta_ptr):
+                    u.mem_write(dta_ptr, b"\x00" * 0x828)
+                    u.mem_write(dta_ptr + 0x4AF, b"README.TXT\0")
+                    u.mem_write(dta_ptr + 0x4A2, b"README.TXT\0")
+                    u.mem_write(dta_ptr + 0x00, struct.pack("<I", dta_ptr + 0x4AF))
+                    u.mem_write(dta_ptr + 0x08, struct.pack("<Q", 64))
+                    u.mem_write(dta_ptr + 0x26, b"\x20")
+
+                def on_code(u, address, _size, _ud):
+                    if address == stub_addrs["_ZN2ux6wgtsys12WidgetSystem15sys_getInstanceEv"]:
+                        u.reg_write(A.UC_ARM_REG_R0, SYS_OBJ)
+                    elif address == stub_addrs["_ZN10InfraInput11GetInstanceEv"]:
+                        u.reg_write(A.UC_ARM_REG_R0, KEYS_OBJ)
+                    elif address == stub_addrs["_ZN2ux4core2ID5genIDEPKc"]:
+                        u.reg_write(A.UC_ARM_REG_R0, fnv1a_32(read_cstr(u, u.reg_read(A.UC_ARM_REG_R0)).encode("utf-8")))
+                    elif address == stub_addrs["_ZN2ux6wgtsys12WidgetSystem11createLayerERKNS_4core2IDE"]:
+                        lid = struct.unpack("<I", bytes(u.mem_read(u.reg_read(A.UC_ARM_REG_R1), 4)))[0]
+                        h = LAYER_UI if not state["layers_by_id"] else LAYER_TICK
+                        state["layers_by_id"][lid] = h
+                        u.reg_write(A.UC_ARM_REG_R0, h)
+                    elif address == stub_addrs["_ZNK2ux6wgtsys12WidgetSystem8getLayerERKNS_4core2IDE"]:
+                        lid = struct.unpack("<I", bytes(u.mem_read(u.reg_read(A.UC_ARM_REG_R1), 4)))[0]
+                        u.reg_write(A.UC_ARM_REG_R0, state["layers_by_id"].get(lid, 0))
+                    elif address == stub_addrs["_ZN2ux6wgtsys6WidgetC1Ev"]:
+                        u.mem_write(u.reg_read(A.UC_ARM_REG_R0), struct.pack("<I", WIDGET_VPTR))
+                    elif address == stub_addrs["_ZN9GEN_Label7setFontEj"]:
+                        u.mem_write(u.reg_read(A.UC_ARM_REG_R0) + 0x1F4, struct.pack("<I", 0x12345678))
+                    elif address == stub_addrs["_ZN9GEN_Label13setTextDirectEPKc"]:
+                        state["texts"][u.reg_read(A.UC_ARM_REG_R0)] = read_cstr(u, u.reg_read(A.UC_ARM_REG_R1))
+                    elif address == stub_addrs["_ZNK2ux6wgtsys12WidgetSystem24getMousePosInFramebufferEhRsS2_"]:
+                        u.mem_write(u.reg_read(A.UC_ARM_REG_R2), struct.pack("<h", state["mouse_x"]))
+                        u.mem_write(u.reg_read(A.UC_ARM_REG_R3), struct.pack("<h", state["mouse_y"]))
+                    elif address == stub_addrs["_ZNK2ux6wgtsys12WidgetSystem13getMouseStateEhh"]:
+                        u.reg_write(A.UC_ARM_REG_R0, state["mouse_state"])
+                    elif address == stub_addrs["_ZN10InfraInput14GetEventStatusEiiP16_InfraInputEvent"]:
+                        u.reg_write(A.UC_ARM_REG_R0, 0)
+                    elif address == fsys_base + 0x000188A0:  # Fsys_GetMountDrives
+                        u.reg_write(A.UC_ARM_REG_R0, mounts_mask)
+                        u.reg_write(A.UC_ARM_REG_PC, u.reg_read(A.UC_ARM_REG_LR))
+                    elif address == fsys_base + 0x00019D1C:  # Fsys_FindFirst
+                        dta_ptr = u.reg_read(A.UC_ARM_REG_R2)
+                        if ff_rc == 0:
+                            write_non_bin_dta(u, dta_ptr)
+                        u.reg_write(A.UC_ARM_REG_R0, ff_rc)
+                        u.reg_write(A.UC_ARM_REG_PC, u.reg_read(A.UC_ARM_REG_LR))
+                    elif address == fsys_base + 0x00019F08:  # Fsys_FindNext
+                        u.reg_write(A.UC_ARM_REG_R0, 0x80010002)
+                        u.reg_write(A.UC_ARM_REG_PC, u.reg_read(A.UC_ARM_REG_LR))
+
+                def on_intr(u, intno, _):
+                    if intno != 2:
+                        return
+                    r7 = u.reg_read(A.UC_ARM_REG_R7)
+                    r0, r1, r2, r3, r4 = (
+                        u.reg_read(A.UC_ARM_REG_R0),
+                        u.reg_read(A.UC_ARM_REG_R1),
+                        u.reg_read(A.UC_ARM_REG_R2),
+                        u.reg_read(A.UC_ARM_REG_R3),
+                        u.reg_read(A.UC_ARM_REG_R4),
+                    )
+                    if r7 == 224:
+                        u.reg_write(A.UC_ARM_REG_R0, 777)
+                    elif r7 == 263:
+                        state["tick_ms"] += 25
+                        t_ms = state["tick_ms"]
+                        u.mem_write(r1, struct.pack("<II", t_ms // 1000, (t_ms % 1000) * 1000000))
+                        u.reg_write(A.UC_ARM_REG_R0, 0)
+                    elif r7 == 5:
+                        p = read_cstr(u, r0)
+                        if p.startswith("/dev/mmca") or p.startswith("/dev/mmcblk"):
+                            state["blk_opens"].append(p)
+                        if p == "/tmp_bt/mods/look_picker.log":
+                            u.reg_write(A.UC_ARM_REG_R0, (-2) & 0xFFFFFFFF)
+                            return
+                        if p in state["vfs_files"]:
+                            vsz, vbytes = state["vfs_files"][p]
+                            fd = state["next_fd"]
+                            state["next_fd"] += 1
+                            state["open_fds"][fd] = {"kind": "vfile", "size": vsz, "data": vbytes, "pos": 0}
+                            u.reg_write(A.UC_ARM_REG_R0, fd)
+                            return
+                        u.reg_write(A.UC_ARM_REG_R0, (-2) & 0xFFFFFFFF)
+                    elif r7 == 6:
+                        state["open_fds"].pop(r0, None)
+                        u.reg_write(A.UC_ARM_REG_R0, 0)
+                    elif r7 == 3:
+                        f = state["open_fds"][r0]
+                        pos = f["pos"]
+                        chunk = f["data"][pos : pos + r2]
+                        f["pos"] += len(chunk)
+                        u.mem_write(r1, chunk)
+                        u.reg_write(A.UC_ARM_REG_R0, len(chunk))
+                    elif r7 == 140:
+                        f = state["open_fds"][r0]
+                        off64 = ((r1 & 0xFFFFFFFF) << 32) | (r2 & 0xFFFFFFFF)
+                        new_pos = (f["size"] + off64) if r4 == 2 else off64
+                        f["pos"] = new_pos
+                        u.mem_write(r3, struct.pack("<Q", new_pos))
+                        u.reg_write(A.UC_ARM_REG_R0, 0)
+                    elif r7 == 192:
+                        sz = (r1 + 0xFFF) & ~0xFFF
+                        addr = state["mmap_next"]
+                        state["mmap_next"] += sz
+                        u.mem_map(addr, sz)
+                        state["mmap_allocs"][addr] = sz
+                        u.reg_write(A.UC_ARM_REG_R0, addr)
+                    elif r7 == 91:
+                        if r0 in state["mmap_allocs"]:
+                            u.mem_unmap(r0, state["mmap_allocs"].pop(r0))
+                        u.reg_write(A.UC_ARM_REG_R0, 0)
+                    elif r7 == 4:
+                        if r0 == ZVC_FD_LOAD:
+                            pkt = bytes(u.mem_read(r1, r2))
+                            state["staging_slots"] |= (1 << struct.unpack_from("<I", pkt, 0)[0])
+                            u.reg_write(A.UC_ARM_REG_R0, 0)
+                        elif r0 == ZVC_FD_CATALOG:
+                            if state["catalog_count"] == 0 and 1 <= r2 <= 24:
+                                state["staging_count"] = r2
+                                state["staging_slots"] = 0
+                                u.reg_write(A.UC_ARM_REG_R0, 0)
+                            elif r2 == ZVC_CATALOG_COMMIT and state["staging_slots"] == (1 << state["staging_count"]) - 1:
+                                state["catalog_count"] = state["staging_count"]
+                                u.reg_write(A.UC_ARM_REG_R0, 0)
+                            else:
+                                u.reg_write(A.UC_ARM_REG_R0, (-22) & 0xFFFFFFFF)
+                        elif r0 == ZVC_FD_APPLY:
+                            u.reg_write(A.UC_ARM_REG_R0, 0 if r2 <= state["catalog_count"] else (-22) & 0xFFFFFFFF)
+
+                emu.hook_add(uc.UC_HOOK_CODE, on_code)
+                emu.hook_add(uc.UC_HOOK_INTR, on_intr)
+
+                def call(addr, r0=0, r1=0, r2=0):
+                    emu.reg_write(A.UC_ARM_REG_SP, SP_TOP)
+                    emu.reg_write(A.UC_ARM_REG_R0, r0)
+                    emu.reg_write(A.UC_ARM_REG_R1, r1)
+                    emu.reg_write(A.UC_ARM_REG_R2, r2)
+                    emu.reg_write(A.UC_ARM_REG_LR, SENTINEL | 1)
+                    emu.emu_start(addr | 1, SENTINEL, count=500000)
+                    return emu.reg_read(A.UC_ARM_REG_R0)
+
+                self.assertEqual(call(mod_base + (mod["on_off"] & ~1), 1), 0)
+                bss_bytes = bytes(emu.mem_read(bss_base, BSS_BYTES))
+                vt_ptr = None
+                for off in range(0, BSS_BYTES - 4, 4):
+                    val = struct.unpack_from("<I", bss_bytes, off)[0]
+                    if bss_base < val < bss_base + BSS_BYTES:
+                        fn_cand = struct.unpack_from("<I", bss_bytes, (val - bss_base) + 32 * 4)[0]
+                        if mod_base < fn_cand < mod_base + len(code_template):
+                            vt_ptr = (bss_base + off, fn_cand)
+                            break
+                ticker_obj, tick_fn = vt_ptr
+                state["mouse_state"] = 6
+                call(tick_fn, ticker_obj)
+
+                state["mouse_x"], state["mouse_y"], state["mouse_state"] = 580, 70, 5
+                call(tick_fn, ticker_obj)
+                state["mouse_state"] = 6
+                call(tick_fn, ticker_obj)
+
+                self.assertEqual(state["blk_opens"], [])
+                self.assertTrue(any(expected_diag in t for t in state["texts"].values()), state["texts"])
+                self.assertEqual(state["mmap_allocs"], {})
+                self.assertEqual(state["open_fds"], {})
 
 
 if __name__ == "__main__":

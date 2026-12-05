@@ -926,10 +926,12 @@ static int zvc_sd_scan(struct zvc_sd_ctx *ctx) {
         }
     }
 
-    if (zsd_scan_fsys(ctx) > 0) {
+    int fsys_rc = zsd_scan_fsys(ctx);
+    if (fsys_rc >= 0) {
+        /* libInfraFsys.so resolved & verified (E1/E2/E3/E4): return immediately.
+         * Never fall through to raw /dev/mmca* opens while im.elf/PrFILE/mmc_drv owns SD. */
         return ctx->pack_count;
     }
-    uint32_t fsys_diag = ctx->diag_code;
     ctx->diag_code = 0u;
 
     for (int d = 0; d < 4; d++) {
@@ -965,9 +967,6 @@ static int zvc_sd_scan(struct zvc_sd_ctx *ctx) {
             zsd_record_diag(ctx, ((uint32_t)d << 24) | 0x020000u | sub);
         }
         (void)zsd_sc1(ZSD_NR_CLOSE, fd);
-    }
-    if ((fsys_diag & 0xf0000000u) == 0xE0000000u) {
-        ctx->diag_code = fsys_diag;
     }
     return ctx->pack_count;
 }

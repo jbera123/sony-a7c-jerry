@@ -1578,7 +1578,11 @@ static void lp_tick(void *self) {
             if (s->view_mode == MODE_PACKS) {
                 lp_import_pack(s, s->pack_cursor);
             } else if (s->view_mode == MODE_TUNE) {
-                lp_enter_packs(s);
+                s->pending_slot_delta = 0;
+                s->pending_str_delta = 0;
+                s->pending_wheel_delta = 0;
+                lp_show(s, 0);
+                return;
             } else if (s->view_mode == MODE_LOOKS && s->sel > 0) {
                 lp_enter_tune(s);
             } else {

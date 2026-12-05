@@ -13,7 +13,7 @@
 
 - **底层底座（`src/mlv2/`）**：基于 SMOD v2 规范的纯 RAM 注入加载器，在索尼原厂主菜单中无侵入挂出第 7 页签 **`★ (Mods)`**。
 - **模块 1（`src/mods/menu_touch_full/`）**：`MenuTouchFull.mod` v3.2 —— 原生菜单 + 1,500+ 子类居中黑框二级弹窗 + `Fn` 12 宫格精确全触屏交互。
-- **模块 2（`src/mods/look_picker/`）**：`LookPicker.mod` v2.2.2 —— 封装 MIT `zvc_fl4.ko` 实时色彩管线的全中文「Live-View Glass Rail」悬浮玻璃侧栏 + 无 RWX 的 `zvc_ctl.elf`，实现 18 档内置 LUT + 6 轴硬件级纯内存微调 + SD 卡 `/ZVC/*.bin` 只读热导入（实机已全部验收通过）。
+- **模块 2（`src/mods/look_picker/`）**：`LookPicker.mod` v2.2.3 —— 封装 MIT `zvc_fl4.ko` 实时色彩管线的全中文「Live-View Glass Rail」悬浮玻璃侧栏 + 无 RWX 的 `zvc_ctl.elf`，实现 18 档内置 LUT + 6 轴硬件级纯内存微调 + SD 卡 `/ZVC/*.bin` 只读热导入（实机 A/B 复测全通 ✅，已修复 Issue #1 无 `/ZVC/` 穿透裸块设备冲突并发布 `v0.2.1-beta`）。
 - **模块 3（`src/boot/`，阶段 2.3 QEMU 终验完成，真机待人工门禁）**：`-nostdlib` 两层极简引导壳（`a7c_preload.so` `4,876 B` + `a7c_bootd.elf` `14,836 B`）+ SD 卡 `/mods/` 热更新 + `boot.guard` 熔断保护 + `A7C_OFF` 一键旁路。
 - **严格分工工作流**：
   - **开发 Agent**：负责逆向分析、代码实现、编译、单元测试与真机纯 RAM 部署（需用户人工确认门禁）；
@@ -33,19 +33,19 @@
 | [`docs/HANDOFF.md`](HANDOFF.md) | 实时进度、最新产物 SHA-256 清单、实机/QEMU 验收记录与待办 | 文档 / 入库 |
 | [`docs/UPSTREAM_LICENSES.md`](UPSTREAM_LICENSES.md) | 7 个上游仓库许可证隔离矩阵（严禁混编 PolyForm NC / GPL-3.0） | 文档 / 入库 |
 | [`docs/QEMU_DEV_SETUP.md`](QEMU_DEV_SETUP.md) | 从零搭建 WSL2 + `qemu-a7c` 离线虚拟测试环境完整手册 | 文档 / 入库 |
-| [`release/beta-stage1-ram/`](../release/beta-stage1-ram/) | **独立纯 RAM 测试分发包**（7 份已锁哈希载荷 `147,200 B` + `a7c_pack_lut_bundle.py` + `vendor_usb/`） | 仓库发布包 / 入库 |
+| [`release/beta-stage1-ram/`](../release/beta-stage1-ram/) | **独立纯 RAM 测试分发包**（7 份已锁哈希载荷 `147,176 B` + `a7c_pack_lut_bundle.py` + `vendor_usb/`） | 仓库发布包 / 入库 |
 | [`src/mlv2/`](../src/mlv2/) | SMOD v2 加载器：`mlv2_guard.c`、`shim.c`、`core.c`、`mlv2.h`、`mlv2_sys.h`、`pack_smod.py`、`build_a7c.sh` | Clean-Room MIT / 入库 |
 | [`src/mods/menu_touch_full/`](../src/mods/menu_touch_full/) | `MenuTouchFull.mod` v3.2 源码、trampoline、参考布局与构建脚本 | Clean-Room MIT / 入库 |
-| [`src/mods/look_picker/`](../src/mods/look_picker/) | `LookPicker.mod` v2.2.2、`zvc_sd.h`（3 层 SD 解析器）、`zvc_ctl.c`、`gen_looks_header.py`、`zvc_looks_data.h` | Clean-Room MIT / 入库 |
+| [`src/mods/look_picker/`](../src/mods/look_picker/) | `LookPicker.mod` v2.2.3、`zvc_sd.h`（3 层 SD 解析器）、`zvc_ctl.c`、`gen_looks_header.py`、`zvc_looks_data.h` | Clean-Room MIT / 入库 |
 | [`src/boot/`](../src/boot/) | 阶段 2.3 `-nostdlib` 极简引导壳：`a7c_preload.c`、`a7c_bootd.c`、`a7c_sd_fs.h`、`a7c_boot_proto.h` | Clean-Room MIT / 入库 |
 | [`tools/a7c_fw200_layout.py`](../tools/a7c_fw200_layout.py) | **唯一地址与哈希准绳**：锁死 4 核心二进制 SHA-256 与所有已验证偏移 | MIT / 入库 |
 | [`tools/verify_elf_abi.py`](../tools/verify_elf_abi.py) | 零依赖 ELF/ABI 门禁（Cortex-A5 `softfp`、禁 NEON、默认 `GLIBC <= 2.4`、禁 RWX、`.ko` 禁 Thumb MOVW/MOVT） | MIT / 入库 |
-| [`tools/a7c_stage1_ram_deploy.py`](../tools/a7c_stage1_ram_deploy.py) | **Fail-Closed 纯 RAM 真机部署器**（锁死 7 文件全 SHA-256 `147,200 B`、双遍版本锁、仅写 `/tmp_bt`） | MIT / 入库 |
+| [`tools/a7c_stage1_ram_deploy.py`](../tools/a7c_stage1_ram_deploy.py) | **Fail-Closed 纯 RAM 真机部署器**（锁死 7 文件全 SHA-256 `147,176 B`、双遍版本锁、仅写 `/tmp_bt`） | MIT / 入库 |
 | [`tools/a7c_pack_lut_bundle.py`](../tools/a7c_pack_lut_bundle.py) | `ZVLOOK01` LUT 合集打包器与 `.cube` 转换 CLI（`inspect` / `pack` / `convert-cube`） | MIT / 入库 |
 | [`tools/a7c_prepare_sd.py`](../tools/a7c_prepare_sd.py) | 阶段 2.3 SD 卡 `/mods/`、`/a7c_boot/` 与 QEMU exFAT 测试镜像生成工具 | MIT / 入库 |
 | [`tools/a7c_stage2_boot_shell.py`](../tools/a7c_stage2_boot_shell.py) | 阶段 2.3 极简引导壳管理器（默认 `--dry-run`，持久写入需双门禁显式确认） | MIT / 入库 |
 | [`tools/a7c_wbi_inspect.py`](../tools/a7c_wbi_inspect.py) | `nflasha5` WBI 暖启动休眠镜像只读分析器 | MIT / 入库 |
-| [`tests/`](../tests/) | **34 项**离线 + Unicorn ARMv7 真实仿真单元测试（当前 34/34 全绿） | MIT / 入库 |
+| [`tests/`](../tests/) | **35 项**离线 + Unicorn ARMv7 真实仿真单元测试（当前 35/35 全绿） | MIT / 入库 |
 | `refs/` | 7 个上游只读参考仓；其中 `refs/a7c-look-picker/vendor/zvc_fl4.ko` 为 **MIT** | `.gitignore` 忽略 |
 | `.lab/` | 真机备份、提取二进制、构建产物、QEMU 脚本截图、真机审计日志与 WSL 虚拟盘 | `.gitignore` 忽略 |
 | `.venv/` | Windows Python 隔离环境（`pyelftools`/`unicorn`/`capstone`/`pillow`/`pyusb`/`libusb-package`/`pycryptodomex`） | `.gitignore` 忽略 |
@@ -57,12 +57,12 @@
 ```mermaid
 flowchart LR
   Host["宿主机 a7c_stage1_ram_deploy.py<br/>(单线程 USB Service Mode)"]
-  TmpBT["相机内存盘 /tmp_bt (1 MiB tmpfs)<br/>纯 RAM 7 载荷 = 147,200 B (143.8 KiB)"]
+  TmpBT["相机内存盘 /tmp_bt (1 MiB tmpfs)<br/>纯 RAM 7 载荷 = 147,176 B (143.7 KiB)"]
   Kmod["zvc_fl4.ko + zvc_ctl<br/>(18档内置目录 + FD_APPLY 0x7E5D)"]
   Guard["mlv2_guard_compact.elf (13,412 B)<br/>(ptrace 冻结 im.elf ~194线程 -> 打入 shim)"]
   Core["mlv2/core.bin (10,736 B)<br/>(第 7 页签 Mods + RLC1 ASLR 重定位)"]
   MTF["MenuTouchFull.mod v3.2 (5,104 B)<br/>(全菜单 + 1500子类弹窗 + Fn 12宫格)"]
-  LP["LookPicker.mod v2.2.2 (63,012 B)<br/>(全中文 UI + 6轴微调 + 3层 SD /ZVC/ 热导入)"]
+  LP["LookPicker.mod v2.2.3 (62,988 B)<br/>(全中文 UI + 6轴微调 + 3层 SD /ZVC/ 热导入)"]
   SD["SD 卡 /ZVC/*.bin<br/>(libInfraFsys.so 实景只读 + 8.3 回退)"]
 
   Host -->|写入+逐字节读回| TmpBT
@@ -80,7 +80,7 @@ flowchart LR
 # 1. 在 WSL2 Ubuntu 24.04 (A7C-Ubuntu-24.04) 全量交叉编译所有模块（带 Cortex-A5 softfp ABI）
 wsl -d A7C-Ubuntu-24.04 bash -lc "cd /mnt/e/AI/Antigravity/a7c && bash src/mlv2/build_a7c.sh && bash src/mods/menu_touch_full/build_a7c.sh && bash src/mods/look_picker/build_a7c.sh && bash src/boot/build_a7c_boot.sh"
 
-# 2. 运行全套离线 + Unicorn ARMv7 仿真单元测试（当前 34 项）
+# 2. 运行全套离线 + Unicorn ARMv7 仿真单元测试（当前 35 项）
 .\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
 
 # 3. 验证独立纯 RAM 发布包完整 SHA-256 与依赖（不碰相机）
@@ -102,7 +102,7 @@ wsl -d A7C-Ubuntu-24.04 bash -lc "cd /mnt/e/AI/Antigravity/a7c && bash src/mlv2/
 ## 4. 真机实证硬件与固件基础陷阱（必背，切忌踩旧坑）
 
 ### 4.1 内存、分区与 BusyBox 陷阱
-1. **`/tmp` 不是内存盘！** 在 α7C 上 `/tmp` 与 `/etc` 共用持久 eMMC 分区 `nflasha10`；只有 `/tmp_bt` 是 `1024 KiB`（1 MiB）RAM `tmpfs`。纯 RAM 模式所有临时文件**只能放 `/tmp_bt`**，当前 7 份运行时产物总计 **`147,200 B`（`143.8 KiB` ≈ 14.0%）**，远低于上限。
+1. **`/tmp` 不是内存盘！** 在 α7C 上 `/tmp` 与 `/etc` 共用持久 eMMC 分区 `nflasha10`；只有 `/tmp_bt` 是 `1024 KiB`（1 MiB）RAM `tmpfs`。纯 RAM 模式所有临时文件**只能放 `/tmp_bt`**，当前 7 份运行时产物总计 **`147,176 B`（`143.7 KiB` ≈ 14.0%）**，远低于上限。
 2. **真机 `im.elf` 启用 ASLR 且 PID 动态变化**：真机实测 `PID=162`、`193~194` 个活跃线程、`view_bias=0x00a77000`、`testcmd_bias=0xfef67000`。所有 `.mod` 必须经 `pack_smod.py` 生成 `RLC1` 重定位表（参考基址：`libObj.so @ 0x05d00000`、`viewUnified2.so @ 0x155e6000`、`CautionConfig.so @ 0x17000000`），落入参考区间内的魔数常量（如 `0x17a2a545`）必须加 `--no-reloc`。
 3. **机内 BusyBox 极度裁剪**：缺 `sha256sum`/`xxd`/`head`/`tail`/`stat`/`df`/`ps`/`wc`/`printf`/`tr`，且 `dd` 不支持 `conv=notrunc`；另外交互式 `ash` 会话命令**严禁以 `exit` 结尾**（否则会杀死持久 shell 导致超时）。
 4. **`qemu-flush-cpu01` 仅限 QEMU**：真机绝不可创建 `/tmp_bt/mlv2/qemu-flush-cpu01`（真机保持完整 4 核 `CPU0..3` `cacheflush`）。
@@ -143,9 +143,9 @@ wsl -d A7C-Ubuntu-24.04 bash -lc "cd /mnt/e/AI/Antigravity/a7c && bash src/mlv2/
 
 ---
 
-## 6. `LookPicker.mod` v2.2.2 实现原理与实机踩坑全记录（已真机实测全通 ✅）
+## 6. `LookPicker.mod` v2.2.3 实现原理与实机踩坑全记录（已真机 A/B 实测全通 ✅）
 
-`LookPicker.mod` v2.2.2（`63,012 B`，`SHA-256 138f321b515e94fa...`）于 2026-12-04 在真机 α7C FW 2.00 纯 RAM 部署并实测打通 **全中文 UI + 6 轴硬件级实时微调 + SD 卡 `/ZVC/*.bin` 实时热导入** 完整闭环。下面是该版本的深度机制与实际踩过的 4 个硬坑：
+`LookPicker.mod` v2.2.2（`63,012 B`）于 2026-12-04 在真机 α7C FW 2.00 纯 RAM 部署并实测打通 **全中文 UI + 6 轴硬件级实时微调 + SD 卡 `/ZVC/*.bin` 实时热导入**；随后在 v2.2.3（`62,988 B`，`SHA-256 98bbd5ca9f86ea33...`）修复了无 `/ZVC/` 目录时触发的 GitHub Issue #1 穿透裸读冲突。下面是该版本的深度机制与实际踩过的 4 个硬坑：
 
 ### 6.1 `zvc_fl4.ko` 6 轴硬件实时微调与 `slot == 0` 中性字陷阱
 - **寄存器传参**：`FD_APPLY (0x7E5D)` 必须通过内联 `svc #0` 把打包字直接传给 `r1`，把槽位 `0..18` 传给 `r2`（`r1` 不是指针！）。
@@ -191,6 +191,10 @@ wsl -d A7C-Ubuntu-24.04 bash -lc "cd /mnt/e/AI/Antigravity/a7c && bash src/mlv2/
 3. **踩坑 3：索尼 `PrFILE` `Fsys_Open` 拒绝超 8.3 长文件名（报错 `0x80000041`）**
    - **现象**：虽然 `Fsys_FindFirst` 在 DTA 首指针里能枚举出完整 LFN 显示名称（例如 `cinema_09.bin` 是 9+3 字符），但把 `A:/ZVC/cinema_09.bin` 传给 `Fsys_Open(path, &handle, 1)` 时，底层 `CreatePathInfo` 严格遵守 FAT 8.3 规则返回 `0x80000041` 打开失败！
    - **最终解决方案**：从实证布局中发现 `Fsys_FindFirst` 返回的 2 KiB DTA 缓冲区在固定偏移 **`dta + 0x4a2`** 处同步填入了标准 FAT **8.3 短别名**（例如 `CINEMA~1.BIN`）。因此 `zvc_sd.h` 在枚举时同时保存 `name`（用于 UI 展示）与 `short_name`（源自 `dta + 0x4a2`），读取文件时若 `Fsys_Open(name)` 失败，**自动透明回退 `Fsys_Open(short_name)`**——已于 2026-12-04 真机实测一口气成功导入 `cinema_09.bin` 与 `film_12.bin`！
+4. **踩坑 4（Issue #1 热修，v2.2.3 根治）：SD 卡无 `/ZVC/` 时 `zsd_scan_fsys() > 0` 穿透裸块设备冲突致拍照回放重启损库**
+   - **现象**：v2.2.2 在 SD 卡**缺少 `/ZVC/`** 时进入 `[导入]` 页，随后退出拍照并按相册回放，100% 触发相机内核软复位重启、清空 `/tmp_bt` 并弹出「影像数据库损坏/需要修复」；不进 `[导入]` 页则完全正常。
+   - **指令级取证**：逆向确认 `libInfraFsys.so` 内不存在 `Fsys_FindClose`（状态全在调用方 `0x828 B` `dta` 且 `fsysDep_LockDevice`/`UnlockDevice` 已成对）；真正根因在 `src/mods/look_picker/zvc_sd.h` `zvc_sd_scan()` 错写成 `if (zsd_scan_fsys(ctx) > 0) return ctx->pack_count;`——无 `/ZVC/` 时 `zsd_scan_fsys()` 校验成功拿到 `0xE2xxxxxx` 返回 `0`，却因此穿透进 Tier-3 循环在实时取景下裸开 `/dev/mmca1` / `/dev/mmca` + `_llseek` + `read()`，与 `im.elf`/`PrFILE`/`mmc_drv` 独占 SD 控制器冲突破坏写卡与 `AVF_INFO` 提交；此外 `look_picker.c` `MODE_TUNE` 按 `OK` 直接进 `lp_enter_packs(s)` 也容易连按误触发扫卡。
+   - **v2.2.3 修复**：① `zvc_sd_scan()` 改为 `int fsys_rc = zsd_scan_fsys(ctx); if (fsys_rc >= 0) return ctx->pack_count;`，只要 `libInfraFsys.so` 解析校验通过（`E1`/`E2`/`E3`/`E4`）一律立刻返回，绝不穿透裸开 `/dev/mmca*`；② `MODE_TUNE`（`[微调]`）按 `OK` 改为 `lp_show(s, 0)`（确认并收起侧栏）。Unicorn 新增 `test_unicorn_sd_native_fsys_missing_zvc_never_opens_raw_blk` 硬断言 `/dev/mmca*` `open()` 次数为 `0`。
 
 ### 6.4 `zvc_fl4.ko` 目录热切换协议（已真机验证）
 - 校验 `ZVLOOK01` 头、文件尾 `CRC32`、逐条 2,156 B 记录 `CRC32`、唯一 `look_id` 与硬件范围后，执行 4 步热切协议：
