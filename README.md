@@ -31,7 +31,7 @@
 
 1. **原厂菜单第 7 页签 `★ (Mods)`（`mlv2` SMOD v2 纯 RAM 加载器）**
    - 修正了上游 `mlv2` 在 α7C FW 2.00 上的 `SET_TEXT` / `SET_MODE` `+0x40` PLT 偏移勘误与 `_Znwj` Thumb 入口，通过 `RLC1` 动态重定位兼容真机 ASLR；
-   - 极简动态链接守护器 `mlv2_guard_compact.elf`（`13.4 KiB`），全部 7 份运行文件仅占 `/tmp_bt` 内存盘 **`147,176 B`（`143.7 KiB`，约 14.0%）**。
+   - 极简动态链接守护器 `mlv2_guard_compact.elf`（`13.4 KiB`），全部 7 份运行文件仅占 `/tmp_bt` 内存盘 **`147,232 B`（`143.8 KiB`，约 14.0%）**。
 2. **原生菜单 + 1,500+ 二级弹窗 + `Fn` 功能菜单全触屏（`MenuTouchFull.mod` v3.2）**
    - **顶部 7 大页签无缝触控**：补齐原厂 `refreshTabsAndHeader`，切换页签时顶部图标高亮完全同步；
    - **主菜单一步到位低延迟直达**：单击即选中并进入、宽矩形热区无死区、左右滑动翻页、右下角 `MENU ↩` 一键退出；
@@ -69,7 +69,7 @@
 │       ├── deploy_a7c_beta.py   # 独立 Fail-Closed 纯 RAM 部署器
 │       ├── a7c_pack_lut_bundle.py # 零依赖 .cube 转 ZVLOOK01 .bin 打包工具
 │       ├── DEPLOY_FOR_AGENT.md  # 同根目录 Agent 部署手册
-│       ├── MANIFEST.sha256      # 7 份产物精确 SHA-256 校验清单（147,176 B）
+│       ├── MANIFEST.sha256      # 7 份产物精确 SHA-256 校验清单（147,232 B）
 │       ├── requirements.txt     # 极简 3 依赖（pyusb / libusb-package / pycryptodomex）
 │       ├── payloads/            # 分类产物：01_loader/ · 02_mods/ · 03_lut_kernel/
 │       └── vendor_usb/          # 内置 MIT USB 通信层（Sony-PMCA-RE + zv-e10-toolkit）
