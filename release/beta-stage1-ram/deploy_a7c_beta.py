@@ -609,11 +609,19 @@ def run_session(mode: str, usb_backend: str, out_log: Path | None) -> int:
 
     if os.name == "nt":
         zve10_senser.install("length")
-    senserShellCommand(driverName="libusb", complete=_on_camera)
-
-    if out_log is not None:
-        out_log.parent.mkdir(parents=True, exist_ok=True)
-        out_log.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    try:
+        senserShellCommand(driverName="libusb", complete=_on_camera)
+    except BaseException as exc:
+        # Jerry fork: keep the audit log on failure too, so we can see where it stopped.
+        record["error"] = f"{type(exc).__name__}: {exc}"
+        raise
+    finally:
+        if out_log is not None:
+            out_log.parent.mkdir(parents=True, exist_ok=True)
+            out_log.write_text(
+                json.dumps(record, indent=2, ensure_ascii=False, default=str) + "\n", encoding="utf-8"
+            )
+            print(f"[a7c-beta] Audit log saved to: {out_log}", flush=True)
 
     if not session_entered:
         print(
@@ -625,8 +633,6 @@ def run_session(mode: str, usb_backend: str, out_log: Path | None) -> int:
         return 2
 
     print(f"[PASS] Stage 1 Beta {mode} complete.", flush=True)
-    if out_log is not None:
-        print(f"[a7c-beta] Audit log saved to: {out_log}", flush=True)
     return 0
 
 
