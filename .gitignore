@@ -37,3 +37,6 @@ submicro_frames*.bin
 .mcp.json
 .DS_Store
 Thumbs.db
+
+# venv anywhere (release/ has its own)
+.venv/

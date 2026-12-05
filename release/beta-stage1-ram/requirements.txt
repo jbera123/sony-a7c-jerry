@@ -1,4 +1,14 @@
-# Minimal Python dependencies for Sony ILCE-7C FW 2.00 Stage 1 Beta pure-RAM deployer
+# Runtime deps for deploy_a7c_beta.py (Jerry fork).
+# Upstream listed only the first three; the bundled vendor_usb (Sony-PMCA-RE) also imports the rest.
+# Verified: deploy_a7c_beta.py --mode verify-local passes with exactly this set on a clean venv (Windows, Python 3.13).
 pyusb>=1.2.1
 libusb-package>=1.0.26
 pycryptodomex>=3.20.0
+AxmlParserPY==0.0.4
+asn1crypto
+PyYAML
+tlslite-ng
+six
+certifi
+comtypes; sys_platform == "win32"
+pywin32; sys_platform == "win32"
