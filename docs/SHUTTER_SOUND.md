@@ -146,3 +146,35 @@ this session. Notes from the camera test:
 - `--status` opens a read-only session that also prints `shutter_sound.log`.
 
 Tested in the emulator (hooks on and off, forced plays) and on the camera (2026-12-06).
+
+## Future work
+
+In rough order of value:
+
+1. **Volume control.** Samples are plain signed 8-bit, so scaling them (with clipping) before the copy
+   gives Low/Mid/High levels. Add a second submenu item; the core already supports several.
+2. **Respect Silent Shooting** (and an explicit "Play on shot: On/Off" row). Read the camera's silent
+   setting before playing, so the mod never makes noise when the user asked for silence. Test
+   bursts and movie mode too.
+3. **Sounds from the SD card.** For example `/A7CMOD/SOUND/*.BIN`, read with the read-only FAT/exFAT
+   reader LookPicker already uses. Then a menu picker lists the files, and custom sounds need no USB
+   deploy. Never write to the card.
+4. **Confirm the 24 kHz rate by ear** with a known tone (a 1 kHz test file is easy to make with the
+   converter). Then drop the warning above.
+5. **Measure latency.** Log the time from the exposure-start message to the play. If the
+   `osal_wai_sem_tmo` heartbeat turns out to be slow on some screens, find a better place to play
+   from. Don't play from inside `ObjPin::Send`: the a7c-look authors report a deadlock there.
+6. **Firmware-version independence.** Find the two GOT slots at run time by walking libObj's `.rel.plt`
+   for the symbol names, instead of using fixed FW 2.00 offsets. Then the same mod could work on
+   2.01 to 2.03.
+7. **Faster ON.** Each ON maps and scans 512 KiB of `/dev/mem` for the sound row. Cache the row address
+   for the boot, since it only moves between boots, and only re-check it (`row_ok`) on later ONs.
+8. **Separate sounds for continuous shooting.** The firmware has a burst sound (`10FPS_Kasha`, beep 3)
+   and unused alternates. A second picker could swap that row and play it in burst modes.
+9. **Ship with the normal deploy** once the owner adds it to the locked manifest (see ROADMAP.md).
+10. **Small cleanups.**
+    - Gate the diagnostics (the message ring and counters) behind a build flag.
+    - Remove a tiny race when ON follows OFF while another thread is still inside a hook. ON
+      re-zeroes the mod's memory, including the saved real function pointers; keep those in a page
+      that is not re-zeroed.
+
