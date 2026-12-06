@@ -77,6 +77,46 @@ def resample(x, src, dst, taps=32):
     return out
 
 
+def convert(x, rate, max_ms=300.0, gain_db=-1.0, fade_ms=5.0, trim=True):
+    """Mono float samples at `rate` -> camera .bin bytes. Raises ValueError on bad input."""
+    if not x:
+        raise ValueError("empty WAV")
+    y = resample(x, rate, RATE)
+
+    if trim:                                # drop leading silence below -50 dBFS
+        thr = 10 ** (-50 / 20)
+        first = next((i for i, v in enumerate(y) if abs(v) > thr), len(y))
+        y = y[first:]
+    y = y[: int(RATE * max_ms / 1000)]
+    if not y:
+        raise ValueError("nothing left after trimming; try --no-trim")
+
+    peak = max(abs(v) for v in y) or 1.0
+    g = (10 ** (gain_db / 20)) / peak
+    y = [v * g for v in y]
+
+    nf = min(len(y), int(RATE * fade_ms / 1000))
+    for i in range(nf):
+        y[len(y) - nf + i] *= 1.0 - (i + 1) / nf
+
+    rnd = random.Random(0)                  # fixed seed: same input, same output
+    pcm = bytearray()
+    for v in y:
+        d = (rnd.random() - rnd.random())   # TPDF dither, +-1 LSB
+        q = int(round(v * 127.0 + d))
+        pcm.append(max(-128, min(127, q)) & 0xFF)
+
+    pcm += bytes((-len(pcm)) % BLOCK)
+    if len(pcm) > MAX_BYTES:
+        raise ValueError(f"{len(pcm)} bytes is more than the camera buffer ({MAX_BYTES}); use a lower --max-ms")
+    return bytes(pcm)
+
+
+def convert_file(path, **kw):
+    x, rate = read_wav(path)
+    return convert(x, rate, **kw)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("wav")
@@ -89,37 +129,10 @@ def main():
     a = ap.parse_args()
 
     x, rate = read_wav(a.wav)
-    if not x:
-        sys.exit("empty WAV")
-    y = resample(x, rate, RATE)
-
-    if not a.no_trim:                       # drop leading silence below -50 dBFS
-        thr = 10 ** (-50 / 20)
-        first = next((i for i, v in enumerate(y) if abs(v) > thr), len(y))
-        y = y[first:]
-    y = y[: int(RATE * a.max_ms / 1000)]
-    if not y:
-        sys.exit("nothing left after trimming; try --no-trim")
-
-    peak = max(abs(v) for v in y) or 1.0
-    g = (10 ** (a.gain_db / 20)) / peak
-    y = [v * g for v in y]
-
-    nf = min(len(y), int(RATE * a.fade_ms / 1000))
-    for i in range(nf):
-        y[len(y) - nf + i] *= 1.0 - (i + 1) / nf
-
-    rnd = random.Random(0)                  # fixed seed: same input, same output
-    pcm = bytearray()
-    for v in y:
-        d = (rnd.random() - rnd.random())   # TPDF dither, +-1 LSB
-        q = int(round(v * 127.0 + d))
-        pcm.append(max(-128, min(127, q)) & 0xFF)
-
-    pad = (-len(pcm)) % BLOCK
-    pcm += bytes(pad)
-    if len(pcm) > MAX_BYTES:
-        sys.exit(f"{len(pcm)} bytes is more than the camera buffer ({MAX_BYTES}); use a lower --max-ms")
+    try:
+        pcm = convert(x, rate, max_ms=a.max_ms, gain_db=a.gain_db, fade_ms=a.fade_ms, trim=not a.no_trim)
+    except ValueError as e:
+        sys.exit(str(e))
 
     with open(a.out, "wb") as f:
         f.write(pcm)

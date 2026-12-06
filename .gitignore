@@ -42,3 +42,9 @@ Thumbs.db
 .venv/
 redeploy_last.log
 release/beta-stage1-ram/beta_logs/
+
+# Personal custom shutter sounds (see sounds/README.md)
+/sounds/*.wav
+/sounds/*.WAV
+/sounds/*.bin
+/sounds/*.BIN

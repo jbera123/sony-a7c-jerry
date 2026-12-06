@@ -32,10 +32,11 @@ Each item below says what is known and where to start.
   `FD_CATALOG begin failed rc=-16` because `zvc_fl4` is still loaded and marked permanent. Better:
   detect this in preflight (look for `zvc_fl4` in `/proc/modules` and `/tmp_bt/mlv2`) and either
   skip straight to a "Mods already loaded" message or only upload the new mods.
-- **One deploy for everything.** Extra mods currently need their own helpers
-  (`tools/a7c_shutter_test_deploy.py`, and the general `tools/a7c_mod_test_deploy.py --mod X.mod`). Fold extra mods and sounds into the normal deploy and the
-  `redeploy_a7c.bat` menu. That means a new locked manifest entry, which is a release decision for
-  the repo owner; agents must not edit `MANIFEST.sha256` on their own.
+- **One deploy for everything.** Done as a wrapper (2026-12-06): `redeploy_a7c.bat` option 6 /
+  `tools/a7c_mod_test_deploy.py --all` runs the normal deploy plus every prebuilt mod and up to
+  three sounds from `sounds/`. The locked manifest is unchanged; making the extras part of the
+  locked release itself is still a decision for the repo owner (agents must not edit
+  `MANIFEST.sha256` on their own).
 - **Tests and CI.** The only workflow is the tag release. A small CI job could run the offline tests
   that don't need `.lab/`: the stage0 and deploy guardrail tests, the converter, the helper's size
   rules, and a build of the mods with `arm-linux-gnueabi-gcc`, checked against the prebuilt sha256.

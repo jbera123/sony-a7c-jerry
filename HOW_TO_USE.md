@@ -53,6 +53,7 @@ Colour looks only show with USB unplugged.
 | 3 Deploy | Loads the Mods tab into camera RAM | RAM only |
 | 4 Status | Is the plugin running right now? | Reads only |
 | 5 LUTs | Packs every `.cube` file in `luts\` and uploads it to the camera (RAM, `JERRY.BIN`) | RAM only. SD card untouched |
+| 6 All | Deploy (3) plus the extra mods (Shutter Sound, Screen Color) and up to 3 custom shutter sounds from `sounds\`. Use it **instead of** 3, not after | RAM only |
 
 ## If it fails
 - Every camera run saves its output to `redeploy_last.log`, next to the bat.
