@@ -2,8 +2,18 @@
 
 What works today on ILCE-7C FW 2.00, all RAM only: the Mods tab (MenuTouchFull, LookPicker with
 18 looks), and the Shutter Sound mod (see [SHUTTER_SOUND.md](SHUTTER_SOUND.md)). Screen Color
-([SCREEN_COLOR.md](SCREEN_COLOR.md)) is built and emulator-tested, waiting for a camera test. This list is for
-anyone who wants to pick up the next piece. Each item says what is known and where to start.
+([SCREEN_COLOR.md](SCREEN_COLOR.md)) is built and emulator-tested, waiting for a camera test. How the pieces fit
+together: [HOW_IT_WORKS.md](HOW_IT_WORKS.md). This list is for anyone who wants to pick up the next piece.
+
+| Feature | Status (2026-12-06) |
+| --- | --- |
+| Mods tab, Menu Touch Full, Look Picker | Works on the camera |
+| Shutter Sound | Works on the camera |
+| Screen Color | Emulator pass, camera test pending |
+| Deploy fixes (second session, 512-byte hang, macOS hang) | Open, see section 1 |
+| Autostart, other firmware versions | Not started on purpose, see section 5 |
+
+Each item below says what is known and where to start.
 
 ## 1. Deploy and loader (highest value: every user hits these)
 
