@@ -1,0 +1,16 @@
+ScreenColor.mod for Sony ILCE-7C FW 2.00 (39119_05.2021111501)
+
+Own code written for sony-a7c-jerry; it falls under this repository's license (see LICENSE).
+
+Facts it relies on, found by others and re-checked against FW 2.00 here (no code copied):
+- The display processor colour matrix (register page 0xF3445000, nine signed 11-bit coefficients
+  at +0x300..+0x310 with 512 = 1.0, enable bit at +0x314) was first described for the A6400 in the
+  DisplayCal mod of A6400-Extra-Menu (PolyForm Noncommercial), used as reference only:
+  https://github.com/PCIEARIA/A6400-Extra-Menu
+  On FW 2.00 the same fields are written by av-cam's setters at 0x63a7148c..0x63a7150c, found in
+  a static read of the camera's own firmware dump.
+- Hooking libObj.so's osal_wai_sem_tmo GOT slot as a heartbeat follows the public a7c-look work
+  (FW 2.03, GPL-3.0): https://github.com/Tenderness-YU/a7c-look
+  The FW 2.00 slot address (0x013d0e04) was read from libObj.so with readelf -r.
+- The SMOD v2 submenu ABI and the emulator are from this repository and bionz-x-research
+  (https://github.com/ivica00/bionz-x-research).

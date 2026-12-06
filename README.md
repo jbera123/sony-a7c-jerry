@@ -97,6 +97,7 @@ To give the camera back to Windows as a normal USB drive: Device Manager → lib
 | `tests/test_stage1_ram_deploy.py` | Offline tests (`python -m unittest tests.test_stage1_ram_deploy`). `test_local_artifacts_match_locked_manifest` needs the gitignored `.lab/builds` and errors without it |
 | `docs/ROADMAP.md` | Future work and how to optimize: deploy fixes, Shutter Sound, screen colour, looks/touch, rules learned |
 | `docs/SHUTTER_SOUND.md`, `src/mods/shutter_sound/` | Shutter Sound mod: pick a shutter sound (incl. your own WAVs via `tools/a7c_sound_to_adf.py`) and play it on every shot. Deploy with `tools/a7c_shutter_test_deploy.py` |
+| `docs/SCREEN_COLOR.md`, `src/mods/screen_color/` | Screen Color mod: tint the screen (Warm/Cool/Green/Magenta, 5–50 %) through the display colour matrix, RAM only. Camera test pending. Deploy with `tools/a7c_mod_test_deploy.py --mod …` |
 | `docs/MAC_EMULATOR_HANDOVER.md` | Running `qemu-a7c` on a Mac: camera dump, Ubuntu VM route, open questions. Start here for emulator work |
 | `docs/JERRY_COMBINED_NOTES.md` | How the injection works: mlv2 loader, hooks, zvc_fl4 LUT syscalls |
 | `docs/JERRY_NO_PC_OPTIONS.md` | SD-card autostart (stage 2.3) analysis. Writes flash, untested on a camera. Not for normal use |
