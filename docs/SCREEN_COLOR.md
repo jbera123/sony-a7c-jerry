@@ -5,9 +5,9 @@ screen changes as soon as you pick a value, so the screen itself is the preview.
 RAM: it writes no file on the camera and nothing to flash, and a battery pull resets it.
 
 **Status (2026-12-06):** **works on the camera** (owner's test, build `d440ec70`): the tint shows
-on the screen while picking. Also passes the emulator (every register value read back as
-computed, OFF restores stock, menu stays responsive). Still to check in detail: whether the EVF is
-tinted as well as the rear LCD, and that each tint's colour matches its name.
+live while picking, on **both the rear LCD and the EVF**; each tint looks as named; and it stays
+through playback and movie mode. Also passes the emulator (every register value read back as
+computed, OFF restores stock, menu stays responsive).
 Firmware: ILCE-7C FW 2.00 (39119_05.2021111501) only.
 
 ## Quick start
@@ -146,11 +146,8 @@ python tools/a7c_mod_test_deploy.py --status --show-log screen_color.log --usb-b
 
 ## Open questions and future work
 
-- **Camera details:** the tint works on the camera. Still to note: does the EVF go through the
-  same matrix, does each tint look as named (rows assumed R, G, B), and does the tint survive menu,
-  playback, LCD/EVF switching and movie mode?
-- **Per-screen tuning:** if the EVF uses a separate matrix or ignores this one, find its
-  registers.
+- **Per-screen tuning:** LCD and EVF share this matrix, so a different tint per screen would
+  mean switching values when the camera changes screens (or finding a per-panel stage).
 - **Finer control:** free R/G/B gains, or a saved custom white point, instead of four presets.
 - **Shutter Sound order:** let either mod chain to the other, or share one heartbeat in the mod
   core.
