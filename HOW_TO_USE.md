@@ -65,7 +65,8 @@ Colour looks only show with USB unplugged.
 No card reader and no camera setting changes: LUTs go over the same USB link, into camera RAM.
 1. Put up to 18 `.cube` files in the `luts` folder. Two test looks are included: `Mono_Green`, `Warm_Fade`.
    The file name becomes the look's name on the camera.
-2. **Deploy (3) uploads them automatically.** To add or change LUTs later on the same boot, edit `luts\` and press **5**.
+2. **Deploy (3) uploads them automatically.** Option **5** re-uploads them on the same boot,
+   but in one test the Mods tab disappeared afterwards. Until that's fixed: change `luts\`, power-cycle, then Deploy.
 3. Unplug USB → MENU → Mods → Look Picker → **Import** tab (RIGHT = rescan) → `JERRY.BIN` → OK.
 
 They are gone at power-off like the Mods tab; the next Deploy uploads them again.

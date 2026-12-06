@@ -47,7 +47,8 @@ $env:PYTHONUTF8 = "1"
 .venv\Scripts\python.exe -u -I -B deploy_a7c_beta.py --mode check-only --usb-backend libusb1
 # load the Mods tab (writes only to camera RAM)
 .venv\Scripts\python.exe -u -I -B deploy_a7c_beta.py --mode deploy --usb-backend libusb1
-# upload luts/*.cube to camera RAM (after deploy, same boot; safe to repeat)
+# upload luts/*.cube to camera RAM. CAUTION: on 2026-12-06 the Mods tab was gone after this second
+# session on the same boot (cause unknown). Prefer `deploy`, which uploads the LUTs in the same session.
 .venv\Scripts\python.exe -u -I -B deploy_a7c_beta.py --mode luts --usb-backend libusb1
 # read-only: is the plugin running?
 .venv\Scripts\python.exe -u -I -B deploy_a7c_beta.py --mode status --usb-backend libusb1
@@ -88,12 +89,13 @@ To give the camera back to Windows as a normal USB drive: Device Manager → lib
 ## 7. Repo map
 | Path | What |
 |---|---|
-| `redeploy_a7c.bat` | Human menu: 1 Check, 2 Verify, 3 Deploy, 4 Status. Saves `redeploy_last.log` |
+| `redeploy_a7c.bat` | Human menu: 1 Check, 2 Verify, 3 Deploy, 4 Status, 5 LUTs. Saves `redeploy_last.log` |
 | `release/beta-stage1-ram/deploy_a7c_beta.py` | The deployer (all modes) |
 | `release/beta-stage1-ram/payloads/` + `MANIFEST.sha256` | 7 locked payloads, about 144 KiB. Never edit |
 | `release/beta-stage1-ram/a7c_pack_lut_bundle.py`, `docs/LUT_IMPORT_GUIDE.md` | Convert `.cube` LUTs into SD-card `/ZVC/*.bin` |
 | `luts/` | `.cube` files (max 18). `deploy` and `--mode luts` pack them and upload to camera RAM `/tmp_bt/ZVC/JERRY.BIN`, which LookPicker scans before the SD card. No SD write. `lut_to_sd.py` = optional SD-card writer (card reader / MTP) |
 | `tests/test_stage1_ram_deploy.py` | Offline tests (`python -m unittest tests.test_stage1_ram_deploy`). `test_local_artifacts_match_locked_manifest` needs the gitignored `.lab/builds` and errors without it |
+| `docs/MAC_EMULATOR_HANDOVER.md` | Running `qemu-a7c` on a Mac: camera dump, Ubuntu VM route, open questions. Start here for emulator work |
 | `docs/JERRY_COMBINED_NOTES.md` | How the injection works: mlv2 loader, hooks, zvc_fl4 LUT syscalls |
 | `docs/JERRY_NO_PC_OPTIONS.md` | SD-card autostart (stage 2.3) analysis. Writes flash, untested on a camera. Not for normal use |
 | `AGENTS.md`, `DEPLOY_FOR_AGENT.md` | Upstream engineering rules and deploy guide (Chinese). Section 1 of this README overrides their USB driver choice |
