@@ -80,7 +80,7 @@ A Mods-tab entry that plays a shutter sound of your choice on every shot, includ
 your own WAV files. It uses its own deploy command instead of option 3. See
 [docs/SHUTTER_SOUND.md](docs/SHUTTER_SOUND.md) for the steps and how to convert your own sounds.
 
-## Screen color (optional, camera test pending)
+## Screen color (optional)
 A Mods-tab entry that tints the screen Warm, Cool, Green or Magenta (5 to 50 %), live while you
 pick. RAM only. It uses its own deploy command instead of option 3. See
 [docs/SCREEN_COLOR.md](docs/SCREEN_COLOR.md).

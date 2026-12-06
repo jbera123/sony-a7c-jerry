@@ -4,15 +4,11 @@ A Mods-tab entry that tints the camera's screen (Warm, Cool, Green or Magenta, 5
 screen changes as soon as you pick a value, so the screen itself is the preview. Everything is in
 RAM: it writes no file on the camera and nothing to flash, and a battery pull resets it.
 
-**Status (2026-12-06):** works in the emulator (every register value read back as computed, OFF
-restores stock, menu stays responsive). **Not yet confirmed on a camera:** the emulator does not
-draw the colour, so whether the rear LCD and the EVF visibly change still needs a camera test.
+**Status (2026-12-06):** **works on the camera** (owner's test, build `d440ec70`): the tint shows
+live while picking, on **both the rear LCD and the EVF**; each tint looks as named; and it stays
+through playback and movie mode. Also passes the emulator (every register value read back as
+computed, OFF restores stock, menu stays responsive).
 Firmware: ILCE-7C FW 2.00 (39119_05.2021111501) only.
-
-**Risk on the first camera run:** switching ON is the first time anything maps this register page
-on an a7C. The address was found by static analysis of FW 2.00 and matches the A6400, but it has
-not been read on a real a7C yet. If it were wrong, the worst expected outcome is a camera reboot
-(nothing is written to flash, so a battery pull returns everything to stock).
 
 ## Quick start
 
@@ -150,11 +146,8 @@ python tools/a7c_mod_test_deploy.py --status --show-log screen_color.log --usb-b
 
 ## Open questions and future work
 
-- **Camera test:** does the LCD change? Does the EVF go through the same matrix? Which row is
-  red, green and blue (assumed R, G, B)? Does the tint survive menu, playback, LCD/EVF switching
-  and movie mode?
-- **Per-screen tuning:** if the EVF uses a separate matrix or ignores this one, find its
-  registers.
+- **Per-screen tuning:** LCD and EVF share this matrix, so a different tint per screen would
+  mean switching values when the camera changes screens (or finding a per-panel stage).
 - **Finer control:** free R/G/B gains, or a saved custom white point, instead of four presets.
 - **Shutter Sound order:** let either mod chain to the other, or share one heartbeat in the mod
   core.
