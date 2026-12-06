@@ -4,15 +4,11 @@ A Mods-tab entry that tints the camera's screen (Warm, Cool, Green or Magenta, 5
 screen changes as soon as you pick a value, so the screen itself is the preview. Everything is in
 RAM: it writes no file on the camera and nothing to flash, and a battery pull resets it.
 
-**Status (2026-12-06):** works in the emulator (every register value read back as computed, OFF
-restores stock, menu stays responsive). **Not yet confirmed on a camera:** the emulator does not
-draw the colour, so whether the rear LCD and the EVF visibly change still needs a camera test.
+**Status (2026-12-06):** **works on the camera** (owner's test, build `d440ec70`): the tint shows
+on the screen while picking. Also passes the emulator (every register value read back as
+computed, OFF restores stock, menu stays responsive). Still to check in detail: whether the EVF is
+tinted as well as the rear LCD, and that each tint's colour matches its name.
 Firmware: ILCE-7C FW 2.00 (39119_05.2021111501) only.
-
-**Risk on the first camera run:** switching ON is the first time anything maps this register page
-on an a7C. The address was found by static analysis of FW 2.00 and matches the A6400, but it has
-not been read on a real a7C yet. If it were wrong, the worst expected outcome is a camera reboot
-(nothing is written to flash, so a battery pull returns everything to stock).
 
 ## Quick start
 
@@ -150,9 +146,9 @@ python tools/a7c_mod_test_deploy.py --status --show-log screen_color.log --usb-b
 
 ## Open questions and future work
 
-- **Camera test:** does the LCD change? Does the EVF go through the same matrix? Which row is
-  red, green and blue (assumed R, G, B)? Does the tint survive menu, playback, LCD/EVF switching
-  and movie mode?
+- **Camera details:** the tint works on the camera. Still to note: does the EVF go through the
+  same matrix, does each tint look as named (rows assumed R, G, B), and does the tint survive menu,
+  playback, LCD/EVF switching and movie mode?
 - **Per-screen tuning:** if the EVF uses a separate matrix or ignores this one, find its
   registers.
 - **Finer control:** free R/G/B gains, or a saved custom white point, instead of four presets.
