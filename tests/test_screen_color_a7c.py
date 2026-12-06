@@ -1,6 +1,6 @@
-"""Offline checks for ScreenColor.mod (ILCE-7C FW 2.00): build, pack layout and a Unicorn run of
-sc_life / sc_cfg with stubbed dlsym and libBizFw calls. Firmware anchor checks run only when the
-gitignored .lab/bins dump is present."""
+"""Offline checks for ScreenColor.mod v2 (ILCE-7C FW 2.00): build, pack layout, and a Unicorn run of
+sc_life / sc_cfg with emulated syscalls (/dev/mem mmap of a fake VPH page, /proc/self/maps, GOT
+slot). Firmware anchor checks run only when the gitignored .lab/bins dump is present."""
 
 import json
 import shutil
@@ -19,15 +19,32 @@ BUILD = ROOT / "src" / "mods" / "screen_color" / "build_a7c.sh"
 BINS = ROOT / ".lab" / "bins"
 
 DLSYM_PLT = 0x05D00000 + 0x0010C60C
-NAMES = [
-    "_ZN17OBJAVBBCBASECLASS5VdfChC1Et",
-    "_ZN17OBJAVBBCBASECLASS5VdfChD1Ev",
-    "_ZN3VDF28VDF_PRM_DISP_SET_PANEL_COLORC1Ev",
-    "_ZN3VDF33VDF_PRM_DISP_GET_PANEL_COLOR_COMPC1Ev",
-    "_ZN17OBJAVBBCBASECLASS5VdfCh13setPanelColorERKN3VDF28VDF_PRM_DISP_SET_PANEL_COLORE",
-    "_ZN17OBJAVBBCBASECLASS5VdfCh13getPanelColorERN3VDF33VDF_PRM_DISP_GET_PANEL_COLOR_COMPE",
-]
-LAST_ERR_OFF = 0x2C
+OBJ_BASE = 0x05D00000
+GOT_SEM = OBJ_BASE + 0x013D0E04
+VPH_USER = 0x30000000          # where the fake mmap2 of 0xF3445000 lands
+IDENT = [512 << 16, 0, 512 << 16, 0, 512, 1]
+
+# Expected diagonal (R, G, B) per (tint, strength index): rows scaled by 1 - cut * strength.
+CUT = [(0, 341, 1024), (1024, 341, 0), (512, 0, 512), (0, 1024, 0)]
+STR = [51, 102, 154, 256, 358, 512]
+
+
+def expected_words(stock, tint, si):
+    def c(w, k):
+        v = w[4] if k == 8 else (w[k >> 1] if k & 1 else w[k >> 1] >> 16)
+        v &= 0x7FF
+        return v - 2048 if v & 0x400 else v
+    out = []
+    coefs = []
+    for k in range(9):
+        g = 1024 - ((CUT[tint][k // 3] * STR[si]) >> 10)
+        v = int(c(stock, k) * g / 1024)          # C division truncates toward zero
+        coefs.append(max(-1024, min(1023, v)) & 0x7FF)
+    for i in range(4):
+        out.append((stock[i] & ~0x07FF07FF) | (coefs[2 * i] << 16) | coefs[2 * i + 1])
+    out.append((stock[4] & ~0x7FF) | coefs[8])
+    out.append(stock[5] | 1)
+    return out
 
 
 @unittest.skipUnless(shutil.which("arm-linux-gnueabi-gcc"), "ARM cross toolchain not installed")
@@ -51,140 +68,154 @@ class ScreenColorBuild(unittest.TestCase):
         magic, version, flags = struct.unpack_from("<III", self.mod, 0)
         self.assertEqual(magic, 0x444F4D53)
         self.assertEqual(version, 2)
-        self.assertEqual(flags, 4 | 32)  # RELOC + SUBMENU, no hooks, not ACTION
-        name = self.mod[12:44].split(b"\0")[0]
-        self.assertEqual(name, b"Screen Color")
-        hook_count = struct.unpack_from("<I", self.mod, 64)[0]
-        self.assertEqual(hook_count, 0)
-        # Only one word may refer to the firmware: the dlsym PLT entry in libObj.so.
+        self.assertEqual(flags, 4 | 32)  # RELOC + SUBMENU
+        self.assertEqual(self.mod[12:44].split(b"\0")[0], b"Screen Color")
         self.assertEqual([(w["value"], w["lib"]) for w in self.pack["reloc_words"]],
                          [(hex(DLSYM_PLT), "libObj.so")])
-        self.assertIn(b"SMNU", self.mod)
-        self.assertIn(b"Color step", self.mod)
+        for s in (b"SMNU", b"Tint", b"Strength", b"Magenta"):
+            self.assertIn(s, self.mod)
+        self.assertNotEqual(len(self.mod) % 512, 0)  # USB readback hang on 512-multiples
 
-    def _run(self):
+    def _vm(self, stock, ones=False):
         BASE, STUB, STACK = 0x40000000, 0x50000000, 0x60000000
         code = bytearray(self.text)
         off = bytes(code).index(struct.pack("<I", DLSYM_PLT))
-        struct.pack_into("<I", code, off, STUB)  # what RLC1 does on the camera, pointing at a stub
+        struct.pack_into("<I", code, off, STUB)
         u = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
         u.mem_map(BASE, 0x10000)
         u.mem_write(BASE, bytes(code))
         u.mem_map(STUB, 0x1000)
         u.mem_map(STACK, 0x10000)
-        u.mem_write(STUB, b"\x1e\xff\x2f\xe1")  # ARM bx lr
-        fa = {n: STUB + 0x100 + i * 0x10 for i, n in enumerate(NAMES)}
-        for a in fa.values():
-            u.mem_write(a, b"\x70\x47")  # Thumb bx lr
+        u.mem_write(STUB, b"\x1e\xff\x2f\xe1")           # ARM bx lr (dlsym stub)
+        u.mem_write(STUB + 0x200, b"\x70\x47")           # real osal_wai_sem_tmo stub
+        u.mem_map(OBJ_BASE, 0x1000)
+        u.mem_write(OBJ_BASE, b"\x7fELF")
+        u.mem_map(GOT_SEM & ~0xFFF, 0x1000)
+        u.mem_write(GOT_SEM, struct.pack("<I", OBJ_BASE + 0x100))   # lazy: points at the PLT
+        u.mem_map(VPH_USER, 0x1000)
+        words = [0xFFFFFFFF] * 6 if ones else stock
+        u.mem_write(VPH_USER + 0x300, struct.pack("<6I", *words))
         bss = BASE + self.syms["__smod_bss"]
-        u.mem_write(bss, b"\0" * 512)
-        st = {"lcd": 7, "evf": 6, "get_ret": 0, "log": []}
+        u.mem_write(bss, b"\0" * 256)
+        maps = (f"{OBJ_BASE:08x}-{OBJ_BASE + 0x1000000:08x} r-xp 00000000 1f:07 12 /lib/libObj.so\n"
+                f"{GOT_SEM & ~0xFFFF:08x}-{(GOT_SEM & ~0xFFFF) + 0x20000:08x} rw-p 013c0000 1f:07 12"
+                f" /lib/libObj.so\n").encode()
+        st = {"fds": {}, "maps": maps, "unmapped": [], "dlsym": []}
 
         def cstr(a):
             b = bytes(u.mem_read(a, 160))
             return b[: b.index(0)].decode()
 
-        def hook(_u, addr, _size, _d):
-            r0, r1 = u.reg_read(A.UC_ARM_REG_R0), u.reg_read(A.UC_ARM_REG_R1)
+        def code_hook(_u, addr, _size, _d):
             if addr == STUB:
-                self.assertEqual(r0, 0)  # RTLD_DEFAULT
-                u.reg_write(A.UC_ARM_REG_R0, fa[cstr(r1)] | 1)
-                return
-            for n, a in fa.items():
-                if addr != a:
-                    continue
-                if n.endswith("C1Et"):
-                    self.assertEqual(r1, 0x2A)
-                elif "SET_PANEL_COLORC1" in n:
-                    u.mem_write(r0, b"\xaa" * 8 + b"\0" * 4)
-                elif "COMPC1" in n:
-                    u.mem_write(r0, b"\xbb" * 8 + b"\0" * 8)
-                elif "setPanelColor" in n:
-                    b = bytes(u.mem_read(r1, 12))
-                    self.assertEqual(b[:8], b"\xaa" * 8)  # constructor header kept
-                    st["log"].append(("set", b[8], b[9]))
-                    u.reg_write(A.UC_ARM_REG_R0, 0)
-                elif "getPanelColor" in n:
-                    u.mem_write(r1 + 8, bytes([st["lcd"], st["evf"]]))
-                    st["log"].append(("get",))
-                    u.reg_write(A.UC_ARM_REG_R0, st["get_ret"])
+                name = cstr(u.reg_read(A.UC_ARM_REG_R1))
+                st["dlsym"].append(name)
+                u.reg_write(A.UC_ARM_REG_R0, (STUB + 0x200) | 1 if name == "osal_wai_sem_tmo" else 0)
 
-        u.hook_add(UC_HOOK_CODE, hook)
+        u.hook_add(UC_HOOK_CODE, code_hook, begin=STUB, end=STUB + 4)
 
-        def intr(_u, _no, _d):  # svc from sc_log: count calls, answer open() with -EBADF
-            st["svc"] = st.get("svc", 0) + 1
-            u.reg_write(A.UC_ARM_REG_R0, 0xFFFFFFF7)
+        def intr(_u, _no, _d):
+            n = u.reg_read(A.UC_ARM_REG_R7)
+            r0, r1, r2 = (u.reg_read(r) for r in (A.UC_ARM_REG_R0, A.UC_ARM_REG_R1, A.UC_ARM_REG_R2))
+            ret = 0
+            if n == 5:      # open
+                path = cstr(r0)
+                if path == "/dev/mem":
+                    self.assertEqual(r1, 2 | 0x101000)     # O_RDWR | O_SYNC
+                    ret = 3
+                elif path == "/proc/self/maps":
+                    ret = 4
+                    st["mpos"] = 0
+                else:
+                    ret = 0xFFFFFFF7                       # log file: -EBADF
+            elif n == 3:    # read (maps only)
+                chunk = st["maps"][st["mpos"]: st["mpos"] + r2]
+                st["mpos"] += len(chunk)
+                u.mem_write(r1, chunk)
+                ret = len(chunk)
+            elif n == 192:  # mmap2
+                self.assertEqual(u.reg_read(A.UC_ARM_REG_R5), 0xF3445000 // 0x1000)
+                ret = VPH_USER
+            elif n == 91:   # munmap
+                st["unmapped"].append(r0)
+            elif n == 263:  # clock_gettime
+                u.mem_write(r1, b"\0" * 8)
+            u.reg_write(A.UC_ARM_REG_R0, ret)
 
         u.hook_add(UC_HOOK_INTR, intr)
 
         def call(sym, arg, cfg=None):
             if cfg is not None:
-                u.mem_write(bss, bytes([cfg]))
+                u.mem_write(bss, bytes(cfg))
             u.mem_write(STUB + 0x800, b"\x00\xbf")
             u.reg_write(A.UC_ARM_REG_SP, STACK + 0x8000)
             u.reg_write(A.UC_ARM_REG_R0, arg)
             u.reg_write(A.UC_ARM_REG_LR, (STUB + 0x800) | 1)
-            u.emu_start((BASE + self.syms[sym]) | 1, STUB + 0x800, count=200000)
-            out, st["log"] = st["log"], []
-            return out
+            u.emu_start((BASE + self.syms[sym]) | 1, STUB + 0x800, count=500000)
 
-        def last_err():
-            return struct.unpack("<i", bytes(u.mem_read(bss + LAST_ERR_OFF, 4)))[0]
+        def regs():
+            return list(struct.unpack("<6I", bytes(u.mem_read(VPH_USER + 0x300, 24))))
 
-        return st, call, last_err
+        def slot():
+            return struct.unpack("<I", bytes(u.mem_read(GOT_SEM, 4)))[0]
 
-    def test_on_edit_off_restores_saved_steps(self):
-        st, call, _ = self._run()
-        self.assertEqual(call("sc_life", 1, cfg=4), [("get",), ("set", 3, 12)])
-        self.assertEqual(call("sc_cfg", 2, cfg=0), [("set", 3, 0)])
-        self.assertEqual(call("sc_life", 0), [("set", 1, 7), ("set", 2, 6)])
-        self.assertEqual(call("sc_cfg", 2, cfg=5), [])  # no change while OFF
+        return u, st, call, regs, slot, bss
 
-    def test_equal_saved_steps_restore_with_both(self):
-        st, call, _ = self._run()
-        st.update(lcd=6, evf=6)
-        self.assertEqual(call("sc_life", 1, cfg=1), [("get",), ("set", 3, 3)])
-        self.assertEqual(call("sc_life", 0), [("set", 3, 6)])
+    def test_on_every_option_off_restores(self):
+        stock = list(IDENT)
+        _u, st, call, regs, slot, _bss = self._vm(stock)
+        call("sc_life", 1, cfg=[0, 3])
+        self.assertEqual(regs(), expected_words(stock, 0, 3))
+        self.assertEqual(slot(), (self.syms["sc_sem"] + 0x40000000) | 1)    # heartbeat hooked
+        self.assertIn("osal_wai_sem_tmo", st["dlsym"])
+        for t in range(4):
+            for si in range(6):
+                call("sc_cfg", 2, cfg=[t, si])
+                self.assertEqual(regs(), expected_words(stock, t, si), (t, si))
+        call("sc_life", 0)
+        self.assertEqual(regs(), stock)
+        self.assertEqual(slot(), 0x50000200 | 1)  # real function back in the slot
+        self.assertEqual(st["unmapped"], [VPH_USER])
 
-    def test_fail_closed_when_get_fails_or_reply_out_of_range(self):
-        st, call, last_err = self._run()
-        st["get_ret"] = 1
-        self.assertEqual(call("sc_life", 1, cfg=5), [("get",)])
-        self.assertEqual(last_err(), -2)
-        self.assertEqual(call("sc_life", 0), [])
-        st.update(get_ret=0, lcd=16)
-        self.assertEqual(call("sc_life", 1), [("get",)])
-        self.assertEqual(last_err(), -3)
+    def test_non_identity_stock_and_m8_low_field(self):
+        # Off-diagonal and negative coefficients, extra bits outside the fields kept.
+        def pk(hi, lo):
+            return ((hi & 0x7FF) << 16) | (lo & 0x7FF)
+        stock = [pk(600, -40) | 0x80008000, pk(10, -20), pk(500, 30), pk(-5, 7), 480 | 0x8000, 1 | 0x10]
+        _u, _st, call, regs, _slot, _bss = self._vm(stock)
+        call("sc_life", 1, cfg=[1, 5])
+        self.assertEqual(regs(), expected_words(stock, 1, 5))
+        call("sc_life", 0)
+        self.assertEqual(regs(), stock)
 
-    def test_out_of_range_index_falls_back_to_step_6(self):
-        _, call, _ = self._run()
-        self.assertEqual(call("sc_life", 1, cfg=9), [("get",), ("set", 3, 6)])
+    def test_disabled_stock_starts_from_identity(self):
+        stock = [0, 0, 0, 0, 0, 0x10]          # matrix off
+        _u, _st, call, regs, _slot, _bss = self._vm(stock)
+        call("sc_life", 1, cfg=[3, 5])
+        base = list(IDENT)
+        base[5] = 0x11
+        self.assertEqual(regs(), expected_words(base, 3, 5))
+        call("sc_life", 0)
+        self.assertEqual(regs(), stock)
+
+    def test_all_ones_page_is_left_alone(self):
+        _u, st, call, regs, slot, _bss = self._vm(IDENT, ones=True)
+        call("sc_life", 1, cfg=[0, 5])
+        self.assertEqual(regs(), [0xFFFFFFFF] * 6)
+        self.assertEqual(slot(), OBJ_BASE + 0x100)    # no hook
+        self.assertEqual(st["unmapped"], [VPH_USER])
 
 
-@unittest.skipUnless((BINS / "libObj.so").exists() and (BINS / "extra" / "libBizFw.so").exists(),
-                     "needs the FW 2.00 dump in .lab/bins")
-class ScreenColorFirmwareAnchors(unittest.TestCase):
-    def test_dlsym_plt_entry(self):
-        elf = ELFFile(open(BINS / "libObj.so", "rb"))
-        plt = elf.get_section_by_name(".plt")
-        off = 0x0010C60C - plt["sh_addr"]
-        a, b, c = struct.unpack_from("<III", plt.data(), off)
-
-        def rot(w):
-            imm, r = w & 0xFF, ((w >> 8) & 0xF) * 2
-            return ((imm >> r) | (imm << (32 - r))) & 0xFFFFFFFF
-
-        self.assertEqual(0x0010C60C + 8 + rot(a) + rot(b) + (c & 0xFFF), 0x013D08D4)
-        rel = elf.get_section_by_name(".rel.plt")
-        dyn = elf.get_section_by_name(".dynsym")
-        got = {r["r_offset"]: dyn.get_symbol(r["r_info_sym"]).name for r in rel.iter_relocations()}
-        self.assertEqual(got[0x013D08D4], "dlsym")
-
-    def test_libbizfw_exports(self):
-        elf = ELFFile(open(BINS / "extra" / "libBizFw.so", "rb"))
-        names = {s.name for s in elf.get_section_by_name(".dynsym").iter_symbols() if s["st_shndx"] != "SHN_UNDEF"}
-        for n in NAMES:
-            self.assertIn(n, names)
+@unittest.skipUnless((BINS / "av-cam.bin").is_file(), "needs .lab/bins/av-cam.bin from the user's dump")
+class ScreenColorFirmware(unittest.TestCase):
+    def test_vph_matrix_setters(self):
+        raw = (BINS / "av-cam.bin").read_bytes()
+        base = 0x635C6000
+        # SetMatrix(u16 m[9]) stores m0..m7 through setters, then tail-calls the m8 setter.
+        f = raw[0x63DE26FA - base: 0x63DE2738 - base]
+        self.assertEqual(f[:6], bytes.fromhex("10b5 0446 0088".replace(" ", "")))
+        # Every setter loads the 0xF3445300 page base from a literal.
+        self.assertGreaterEqual(raw.count(struct.pack("<I", 0xF3445300)), 9)
 
 
 if __name__ == "__main__":

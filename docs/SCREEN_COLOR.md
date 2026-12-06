@@ -1,4 +1,34 @@
-# Screen Color mod (draft, untested on hardware)
+# Screen Color (ILCE-7C FW 2.00, RAM-only)
+
+## v2: tint through the display colour matrix (current)
+
+Mods > Screen Color: `Mod Status`, `Tint` (Warm, Cool, Green, Magenta), `Strength` (5 to 50 %).
+The screen changes as soon as a value is picked.
+
+How it works: the CXD90045 display processor (VPH, register page phys `0xF3445000`) has a 3x3 colour
+matrix at `+0x300..+0x310` (nine signed 11-bit coefficients, 512 = 1.0) with an enable bit at
+`+0x314` bit 0. Lead from the A6400 DisplayCal mod in PCIEARIA/A6400-Extra-Menu (PolyForm NC,
+reference only, no code copied). Checked on the user's FW 2.00 dump: setters at av-cam
+`0x63a7148c..0x63a7150c` write these fields; SetMatrix `0x63de26fa` is called from the VPH set-up
+code `0x63de0780`, so the firmware rewrites the matrix on display mode changes.
+
+The mod maps that page through `/dev/mem` (O_SYNC), keeps the firmware's matrix as stock, writes
+stock with each output row scaled down (no clipping), and re-applies at most every 100 ms from a
+heartbeat hook on libObj's `osal_wai_sem_tmo` GOT slot when the firmware has rewritten it. OFF
+restores the stock words. Plain hardware registers: no Backup/flash path; a battery pull resets.
+
+Order with Shutter Sound: turn Shutter Sound ON first. Screen Color chains to its hook. The other
+way round, Shutter Sound's trigger refuses to hook (it logs ss_hook_err 8; nothing crashes).
+
+Emulator (qemu-a7c, 2026-12-06): stock read as identity + enable; every tint and strength read back
+as computed; OFF restored identity; heartbeat ~150 calls/s; chained with Shutter Sound ON/OFF both
+ways cleanly. The emulator does not render the matrix, so the colour itself is untested.
+Log: `/tmp_bt/mods/screen_color.log` (stock, rb = read-back, off_w_rw = writes/firmware rewrites).
+
+Open: which row is R/G/B (assumed R, G, B), whether the EVF goes through the same matrix.
+
+## v1 (superseded): VDF panel colour step
+
 
 `src/mods/screen_color/` builds `ScreenColor.mod`, an SMOD v2 mod for the Mods tab that sets one
 colour-temperature step on the rear LCD and the EVF, in RAM only. ILCE-7C FW 2.00 only.

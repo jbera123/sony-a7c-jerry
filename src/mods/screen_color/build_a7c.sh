@@ -40,14 +40,15 @@ fi
 "$OBJDUMP" -d "$OUT/sc.elf" > "$OUT/sc.dis"
 arm-linux-gnueabi-nm -n "$OUT/sc.elf" > "$OUT/sc.sym"
 
-# Option labels must match sc_steps[] in screen_color.c (0, 3, 6, 9, 12, 15; lower = warmer).
+# Option labels must match sc_cut[] / sc_str[] in screen_color.c.
 python3 "$ROOT/src/mlv2/pack_smod.py" \
     --elf "$OUT/sc.elf" \
     --name "Screen Color" \
     --on sc_life \
     --off sc_life \
-    --bss 512 \
-    --submenu-item "Color step:2:0 warmest|3 warmer|6 EVF stock|9 cooler|12 cool|15 coolest" \
+    --bss 256 \
+    --submenu-item "Tint:0:Warm|Cool|Green|Magenta" \
+    --submenu-item "Strength:3:5%|10%|15%|25%|35%|50%" \
     --submenu-bss-off 0 \
     --submenu-cfg sc_cfg \
     --reloc-layout "$LAYOUT" \
