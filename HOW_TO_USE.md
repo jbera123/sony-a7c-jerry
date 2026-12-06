@@ -74,3 +74,8 @@ While `JERRY.BIN` is loaded, the Import tab shows it instead of packs on the SD 
 Advanced: `releaseeta-stage1-ram\lut_to_sd.py` can still write a pack onto the SD card itself (card reader, or MTP mode).
 
 Format details: [`docs/LUT_IMPORT_GUIDE.md`](docs/LUT_IMPORT_GUIDE.md). It covers converting a `.cube` file into the camera's format on the SD card at `/ZVC/`.
+
+## Shutter sound (optional)
+A Mods-tab entry that plays a shutter sound of your choice on every shot, including up to three of
+your own WAV files. It uses its own deploy command instead of option 3. See
+[docs/SHUTTER_SOUND.md](docs/SHUTTER_SOUND.md) for the steps and how to convert your own sounds.

@@ -1,0 +1,15 @@
+ShutterSound.mod for Sony ILCE-7C FW 2.00 (39119_05.2021111501)
+
+Own code written for sony-a7c-jerry; it falls under this repository's license (see LICENSE).
+
+Facts it relies on, found by others and re-checked against FW 2.00 here (no code copied):
+- The ObjSystemSound "play" command (ObjMsg 0x3410/0x1120 with params 0x1000 = beep id,
+  0x1001 = 1, 0x1002 = 0), the exposure-start message (category 0x200a, id 0x1026) and the idea
+  of hooking libObj.so's GOT slots for MWF::ObjPin::Send and osal_wai_sem_tmo come from the
+  public reverse engineering in a7c-look (FW 2.03, GPL-3.0):
+  https://github.com/Tenderness-YU/a7c-look
+  The FW 2.00 slot addresses were read from libObj.so with readelf -r.
+- The sound-file format (signed 8-bit mono PCM in 32-byte blocks) was confirmed against
+  /usr/share/avsystemsound/*.bin in the emulator. The 24 kHz rate comes from a7c-look.
+- The SMOD v2 submenu ABI and the emulator are from this repository and bionz-x-research
+  (https://github.com/ivica00/bionz-x-research).
