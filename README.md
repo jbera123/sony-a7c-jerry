@@ -1,8 +1,17 @@
 # sony-a7c-jerry: RAM-only Mods tab for Sony a7C (FW 2.00)
 
-Fork of [waisiwei17/sony-a7c-open-plugin](https://github.com/waisiwei17/sony-a7c-open-plugin). License: PolyForm Noncommercial 1.0.0 (non-commercial only; keep `LICENSE`, `NOTICE`).
-Humans: read [HOW_TO_USE.md](HOW_TO_USE.md). This README is written for AI agents that deploy it for a user.
-Upstream (Chinese) README: [README_UPSTREAM.zh-CN.md](README_UPSTREAM.zh-CN.md).
+> Based on [waisiwei17/sony-a7c-open-plugin](https://github.com/waisiwei17/sony-a7c-open-plugin) (a copy, not a GitHub fork).
+> License: PolyForm Noncommercial 1.0.0 (non-commercial only; keep `LICENSE`, `NOTICE`).
+
+| I want to... / 我想... | Go to / 前往 |
+|---|---|
+| Use it (human) / 使用 | [HOW_TO_USE.md](HOW_TO_USE.md) |
+| Deploy as an AI agent / AI 代理部署 | Sections 1 to 6 below |
+| Understand how it works / 原理 | [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md), [docs/ROADMAP.md](docs/ROADMAP.md) |
+| See credits and upstream repos / 致谢与上游仓库 | [Acknowledgements](#acknowledgements--致谢和上游仓库) |
+| Upstream README (Chinese) / 上游中文 README | [README_UPSTREAM.zh-CN.md](README_UPSTREAM.zh-CN.md) |
+
+This README is written for AI agents that deploy it for a user.
 
 ## 1. What it does (facts, do not re-verify)
 - Loads a **Mods** menu tab into the running camera app (`im.elf`): touch for all menus, plus 18 film looks / LUT tuning / SD-card LUT import.
@@ -112,3 +121,20 @@ To give the camera back to Windows as a normal USB drive: Device Manager → lib
 - The im.elf PID is read as `IMPID=<pid>=END` so terminal noise can't corrupt it.
 - The audit log is also saved on failure.
 - LUT packs from `luts/` are uploaded to `/tmp_bt/ZVC` (allowlist extended by exactly that one directory).
+
+## Acknowledgements / 致谢和上游仓库
+This project builds on public work by others. Full details (what we took, license, reference-only vs code): [docs/ACKNOWLEDGEMENTS.md](docs/ACKNOWLEDGEMENTS.md).
+本项目建立在他人的公开成果之上，详细说明（用了什么、许可、仅参考或含代码）见 [docs/ACKNOWLEDGEMENTS.md](docs/ACKNOWLEDGEMENTS.md)。
+
+- [waisiwei17/sony-a7c-open-plugin](https://github.com/waisiwei17/sony-a7c-open-plugin): base of this repo / 本仓库的基础
+- [ivica00/bionz-x-research](https://github.com/ivica00/bionz-x-research): SMOD v2, `mlv2`, `qemu-a7c` (MIT)
+- [harrisonzhenghanyu-web/a7c-look-picker](https://github.com/harrisonzhenghanyu-web/a7c-look-picker): `zvc_fl4.ko`, live looks
+- [Tenderness-YU/a7c-look](https://github.com/Tenderness-YU/a7c-look): shutter sound and hook ideas, reference only (GPL-3.0)
+- [PCIEARIA/A6400-Extra-Menu](https://github.com/PCIEARIA/A6400-Extra-Menu): display colour matrix, reference only
+- [huannanfeng/a7c-203-look-kit](https://github.com/huannanfeng/a7c-203-look-kit): autostart safety ideas, reference only
+- Others (ZV-E10-Custom-LUT, zv-e10-toolkit, Sony-PMCA-RE, ZVE10-Plugin): [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+
+## Contributors / 贡献者
+- [@waisiwei17](https://github.com/waisiwei17): original plugin author / 原插件作者
+- [@jbera123](https://github.com/jbera123) (Jerry): maintainer and on-camera tester / 维护者与真机测试
+- Claude (Anthropic): AI pair for Shutter Sound, Screen Color, emulator work and docs / AI 协作
