@@ -135,7 +135,7 @@ the last 16 messages seen.
 ## Building and deploying
 
 Only needed if you change the code; the prebuilt mod is in `src/mods/shutter_sound/prebuilt/`
-(sha256 `f30e240d32ef90b90c7f1de22fe0bf92c0f4dc195e5ff96cb6960d4edefcae22`, built by the script below
+(sha256 `38a1cfd0fa37ad3a03c25befeedfa36e57a4de8c30aa826ad1161b1ab474853d`, built by the script below
 with arm-linux-gnueabi-gcc 13.3; the build is reproducible).
 
 ```

@@ -73,6 +73,8 @@
 #define LOG_PLAYS      16u
 
 typedef void *(*dlsym_fn)(void *, const char *);
+typedef void *(*dlopen_fn)(const char *, int);
+#define RTLD_LAZY_NOLOAD 0x5     /* RTLD_LAZY | RTLD_NOLOAD: a handle to an already loaded library */
 typedef int   (*getinst_fn)(const char *, int, void **);
 typedef void  (*msg_ctor_fn)(void *, uint32_t, uint32_t);
 typedef void  (*dtor_fn)(void *);
@@ -454,7 +456,7 @@ static int hook_err(uint32_t code) { ss_log("ss_hook_err", code); return 0; }
 static int hooks_on(void) {
     struct libs L;
     if (S->hooked) return 1;
-    ss_log("ss_trigger_v", 3);
+    ss_log("ss_trigger_v", 4);
     if (!read_maps(&L)) return hook_err(1);
     uint32_t send_slot = L.obj_base + OBJ_GOT_SEND, sem_slot = L.obj_base + OBJ_GOT_SEM;
     uint32_t dl_slot = L.obj_base + OBJ_GOT_DLSYM;
@@ -467,7 +469,18 @@ static int hooks_on(void) {
     if (dlv != (uint32_t)ds && !(dlv >= L.obj_base && dlv < L.obj_rx_hi)) return hook_err(4);
 
     uint32_t send_sym = (uint32_t)ds(0, "_ZN3MWF6ObjPin4SendEjPNS_6ObjMsgE");
-    uint32_t sem_sym  = (uint32_t)ds(0, "osal_wai_sem_tmo");
+    /* libObj binds osal_wai_sem_tmo into libosal_uipc.so, while dlsym(RTLD_DEFAULT) answers with
+     * im.elf's PLT stub (0x9118). Ask libosal_uipc.so itself first, so that OFF can put back the
+     * exact value the slot had before any mod touched it (emulator, 2026-12-06). */
+    uint32_t sem_any  = (uint32_t)ds(0, "osal_wai_sem_tmo");
+    uint32_t sem_sym  = 0;
+    dlopen_fn dop = (dlopen_fn)ds(0, "dlopen");
+    if (dop) {
+        void *h = dop("libosal_uipc.so", RTLD_LAZY_NOLOAD);
+        if (h) sem_sym = (uint32_t)ds(h, "osal_wai_sem_tmo");
+    }
+    ss_log("ss_sem_lib", sem_sym);
+    if (!sem_sym) sem_sym = sem_any;
     S->get_cat  = (getid_fn)ds(0, "_ZNK3MWF6ObjMsg13GetCategoryIdEv");
     S->get_mid  = (getid_fn)ds(0, "_ZNK3MWF6ObjMsg12GetMessageIdEv");
     S->msg_ctor = (msg_ctor_fn)ds(0, "_ZN3MWF6ObjMsgC1Ejj");
@@ -486,7 +499,7 @@ static int hooks_on(void) {
     S->ss_inst = inst;
 
     uint32_t my_send = (uint32_t)&ss_send, my_sem = (uint32_t)&ss_sem;
-    if (sem_sym != OSAL_IM_PLT) ss_log("ss_sem_plt", sem_sym);   /* fallback constant would be stale */
+    if (sem_any != OSAL_IM_PLT) ss_log("ss_sem_plt", sem_any);   /* fallback constant would be stale */
     uint32_t send_real = slot_target(&L, send_slot, send_sym, my_send);
     uint32_t sem_real  = slot_target(&L, sem_slot, sem_sym, my_sem);
     uint32_t sem_mine  = 1;
