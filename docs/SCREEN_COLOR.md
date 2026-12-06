@@ -1,0 +1,57 @@
+# Screen Color mod (draft, untested on hardware)
+
+`src/mods/screen_color/` builds `ScreenColor.mod`, an SMOD v2 mod for the Mods tab that sets one
+colour-temperature step on the rear LCD and the EVF, in RAM only. ILCE-7C FW 2.00 only.
+
+Status: builds, and passes offline Unicorn tests with stubbed firmware calls
+(`tests/test_screen_color_a7c.py`). **Not yet run in qemu-a7c or on a camera.**
+
+## Using it
+
+Mods > Screen Color opens a submenu with one row, **Color step**: `0 warmest`, `3 warmer`,
+`6 EVF stock`, `9 cooler`, `12 cool`, `15 coolest`. Switching the mod ON reads the current LCD and
+EVF steps, then sends the chosen step to both screens. Changing the row while ON re-sends it.
+Switching OFF sends the saved steps back. A cold start always returns to stock.
+
+Build: `bash src/mods/screen_color/build_a7c.sh` (output in `.lab/builds/screen-color-a7c/`).
+
+## How the firmware does it (FW 2.00, static analysis of the user's dump)
+
+| Layer | What happens | Address (FW 2.00) |
+| --- | --- | --- |
+| libObj.so, Finder Color Temp. | app param 0x2051 (-2..+2) + 6, select 2 (EVF) | `SequenceSetEvfColorTempCmd` 0xde005c |
+| libObj.so, panel colour | `PARAMID_PANEL_COLOR` 1..16 - 1, select 1 (LCD) | `ExecCommandVdfDispSetPanelColor` 0xdd05d8 |
+| libBizFw.so | `VdfCh::setPanelColor` sends VDF message 0x0059000E, 12 bytes: +8 select, +9 step | 0x379ed |
+| libBizFw.so | `VdfCh::getPanelColor` reply: +8 LCD step, +9 EVF step | 0x37ad1 |
+| av-cam.bin | `VdfDisplayCmdSetPanelColor`: step through a 16-entry table, then display-processor command `{0xB0, 0x40, step}` on channel 9; RAM state per display (select 1 LCD, 2 EVF, 3 both) | 0x63721030, 0x63a76aa8 |
+
+No function on this path calls `Backup_write`. Only the stock menu saves its own setting to
+Backup.bin, and this mod does not touch that setting.
+
+The mod finds every libBizFw function with `dlsym(RTLD_DEFAULT, name)`, called through libObj's
+`.plt` entry for dlsym (0x0010c60c, ARM, GOT slot 0x013d08d4). That PLT address is the only
+firmware word in the mod, and the core relocates it with RLC1.
+
+The factory calibration (`ADJ_CMD_AVBB_PANELEVF_*`: VCOM, white balance, OLED CALDAC) is a
+separate block that saves with `Backup_write`. This mod never calls it.
+
+## Open risks (check in the emulator first)
+
+1. `getPanelColor` and `setPanelColor` send a message and wait for av-cam's reply. The core calls
+   the mod on the Mods menu (UI) thread. If the reply is delivered through that thread, the call
+   blocks and the UI freezes. RAM-only, so a battery pull recovers.
+2. The step goes to the display processor straight away, whatever the select value. With select 3
+   both stored values match, so this is consistent. On OFF with different saved LCD and EVF steps,
+   the screen in use briefly shows the EVF value until the next LCD/EVF switch.
+3. Stock code re-sends the colour on some events (EVF/LCD switch, Finder Color Temp. change, two
+   fixed select-3/step-7 calls in ObjDisplay at 0xdc3ddc and 0xdca5d8). The mod does not reapply
+   after those yet.
+4. What each step looks like is unknown. The direction (lower = warmer) comes from Finder Color
+   Temp. using steps 4..8 with -2 = warmer.
+
+## Test plan
+
+1. qemu-a7c: load the mod, switch ON and OFF, check the UI stays responsive, and check the guest
+   log for the VDF message and no writes to `/setting`.
+2. Camera, only with the user's OK: RAM-only deploy, try each step on the LCD and in the EVF,
+   switch OFF, then cold start.
