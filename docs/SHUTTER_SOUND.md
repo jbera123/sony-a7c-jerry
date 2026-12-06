@@ -8,6 +8,14 @@ on top of the mechanical shutter. RAM only, like every mod here: a battery pull 
 
 ## Quick start
 
+**Easiest (Windows):** put up to three `.wav` files in the `sounds` folder (optional), double-click
+`redeploy_a7c.bat` and press **6** (All). That one run loads the Mods tab, Shutter Sound, Screen
+Color and your sounds (converted on the fly, in name order = Custom 1, 2, 3). Same rules as
+Deploy: fresh boot, Bluetooth On, Mass Storage. macOS / command line, same thing:
+`sudo .venv/bin/python -B tools/a7c_mod_test_deploy.py --all --usb-backend libusb1`
+(add `--dry-run` first to check the files without the camera). The steps below do the same with
+only this mod.
+
 You need what the normal Mods-tab deploy needs (see [HOW_TO_USE.md](../HOW_TO_USE.md)): an
 ILCE-7C on firmware **2.00**, the USB driver setup, and Python. The mod is prebuilt at
 `src/mods/shutter_sound/prebuilt/ShutterSound.mod`, so you don't need a compiler.
@@ -54,8 +62,10 @@ and **Custom 3**.
    - Leading silence is trimmed so the sound starts on the press; use `--no-trim` to keep it.
    - Volume: the sound is normalised to -1 dBFS peak; make it quieter with e.g. `--gain-db -8`.
    - 8-bit audio hisses a little on quiet tails. A short fade (`--fade-ms 20`) helps.
-3. **Deploy with your sounds**, on a fresh boot as in the quick start, adding one `--sound` per file
-   in Custom 1, 2, 3 order:
+3. **Deploy with your sounds**, on a fresh boot as in the quick start. Simplest: drop the `.wav`
+   (or `.bin`) files into the `sounds` folder and use option **6** (All); they are converted with
+   the default settings and taken in name order. For your own converter settings, convert first and
+   put the `.bin` in `sounds` instead. Or add one `--sound` per file in Custom 1, 2, 3 order:
    ```
    ... tools/a7c_shutter_test_deploy.py --mod src/mods/shutter_sound/prebuilt/ShutterSound.mod --sound mysound.bin --sound other.bin
    ```
@@ -119,12 +129,13 @@ the last 16 messages seen.
 | Mods tab there, but no sound on shots | Mod Status must be ON and USB unplugged. If it is still silent, switch the mod OFF (this writes counters to the log), then read `/tmp_bt/mods/shutter_sound.log` with `--status` (see below) and report it. |
 | `ss_err_file` in the log | That Custom slot has no file: pass it with `--sound` on the next deploy. |
 | Sound plays but cuts off | Your file was longer than `--max-ms` (300 ms by default). Convert again with a larger value. |
+| `ss_sem_shared` in the log, no sound | Screen Color was switched ON before Shutter Sound. Turn Screen Color OFF, Shutter Sound OFF and ON, then Screen Color ON. |
 | Camera freezes | Battery out 30 s. Nothing was written to flash. Please report it with the log, if you can get it. |
 
 ## Building and deploying
 
 Only needed if you change the code; the prebuilt mod is in `src/mods/shutter_sound/prebuilt/`
-(sha256 `5d0a8b9c2f6bde3c4ff0612acdd3b0ee246cb7fd48598ad85fb61e0779f7d062`, built by the script below
+(sha256 `38a1cfd0fa37ad3a03c25befeedfa36e57a4de8c30aa826ad1161b1ab474853d`, built by the script below
 with arm-linux-gnueabi-gcc 13.3; the build is reproducible).
 
 ```

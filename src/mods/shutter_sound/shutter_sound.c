@@ -25,6 +25,9 @@
  *     as a heartbeat: it takes the flag and posts "play system sound" to ObjSystemSound
  *     (IssueCommandAsync), then tail-calls the real function.
  *   Both slots are checked against dlsym() before they are touched and are put back on OFF.
+ *   Screen Color hooks the same osal_wai_sem_tmo slot and chains into ss_sem. If the slot
+ *   already holds another mod's hook, this mod leaves it alone (no loop) and ss_sem falls
+ *   back to im.elf's PLT stub whenever the core has just zeroed our state (OFF->ON).
  *   The message and slot numbers were taken from public reverse engineering of the a7C
  *   (github.com/Tenderness-YU/a7c-look, FW 2.03) and checked against FW 2.00's libObj.so
  *   (readelf -r); this file is our own code.
@@ -58,6 +61,9 @@
 #define OBJ_GOT_SEM    0x013d0e04u   /* R_ARM_JUMP_SLOT osal_wai_sem_tmo */
 #define OBJ_GOT_DLSYM  0x013d08d4u   /* R_ARM_JUMP_SLOT dlsym */
 #define DL_DLSYM_OFF   0x00000c49u   /* dlsym@@GLIBC_2.4, Thumb */
+#define OSAL_IM_PLT    0x00009118u   /* im.elf PLT stub osal_wai_sem_tmo: dlsym(RTLD_DEFAULT) answer on FW 2.00.
+                                      * ss_sem falls back to it when sem_real reads 0 (the core zeroes our bss on
+                                      * every ON, while another mod may still chain into ss_sem). */
 #define SHOT_CAT       0x200au       /* exposure start message */
 #define SHOT_MID       0x1026u
 #define SS_MSG_CAT     0x3410u       /* ObjSystemSound "play" command */
@@ -67,6 +73,8 @@
 #define LOG_PLAYS      16u
 
 typedef void *(*dlsym_fn)(void *, const char *);
+typedef void *(*dlopen_fn)(const char *, int);
+#define RTLD_LAZY_NOLOAD 0x5     /* RTLD_LAZY | RTLD_NOLOAD: a handle to an already loaded library */
 typedef int   (*getinst_fn)(const char *, int, void **);
 typedef void  (*msg_ctor_fn)(void *, uint32_t, uint32_t);
 typedef void  (*dtor_fn)(void *);
@@ -101,7 +109,8 @@ struct ss_state {
     void    *ss_inst;
     uint32_t pending;        /* set by ss_send, taken by ss_sem */
     uint32_t busy;           /* one heartbeat at a time does the play */
-    uint32_t shots, plays, logged, last_play_ms, spare;
+    uint32_t shots, plays, logged, last_play_ms;
+    uint32_t sem_mine;       /* 1 when the sem GOT slot holds ss_sem (0: another mod owns it) */
     uint32_t send_calls, sem_calls, ring_idx;   /* diagnostics, read with /proc/PID/mem */
     uint32_t ring[16];                          /* last messages seen: category << 16 | id */
     uint8_t  orig[MAX_SOUND];
@@ -352,6 +361,7 @@ __attribute__((used)) int ss_send(void *self, uint32_t a, void *msg) {
 }
 __attribute__((used)) int ss_sem(void *a, void *b, void *c, void *d) {
     sem_fn real = S->sem_real;
+    if (!real) real = (sem_fn)OSAL_IM_PLT;     /* bss was just zeroed: still reach the real wait */
     S->sem_calls++;
     heartbeat();
     return real(a, b, c, d);
@@ -446,7 +456,7 @@ static int hook_err(uint32_t code) { ss_log("ss_hook_err", code); return 0; }
 static int hooks_on(void) {
     struct libs L;
     if (S->hooked) return 1;
-    ss_log("ss_trigger_v", 2);
+    ss_log("ss_trigger_v", 4);
     if (!read_maps(&L)) return hook_err(1);
     uint32_t send_slot = L.obj_base + OBJ_GOT_SEND, sem_slot = L.obj_base + OBJ_GOT_SEM;
     uint32_t dl_slot = L.obj_base + OBJ_GOT_DLSYM;
@@ -459,7 +469,18 @@ static int hooks_on(void) {
     if (dlv != (uint32_t)ds && !(dlv >= L.obj_base && dlv < L.obj_rx_hi)) return hook_err(4);
 
     uint32_t send_sym = (uint32_t)ds(0, "_ZN3MWF6ObjPin4SendEjPNS_6ObjMsgE");
-    uint32_t sem_sym  = (uint32_t)ds(0, "osal_wai_sem_tmo");
+    /* libObj binds osal_wai_sem_tmo into libosal_uipc.so, while dlsym(RTLD_DEFAULT) answers with
+     * im.elf's PLT stub (0x9118). Ask libosal_uipc.so itself first, so that OFF can put back the
+     * exact value the slot had before any mod touched it (emulator, 2026-12-06). */
+    uint32_t sem_any  = (uint32_t)ds(0, "osal_wai_sem_tmo");
+    uint32_t sem_sym  = 0;
+    dlopen_fn dop = (dlopen_fn)ds(0, "dlopen");
+    if (dop) {
+        void *h = dop("libosal_uipc.so", RTLD_LAZY_NOLOAD);
+        if (h) sem_sym = (uint32_t)ds(h, "osal_wai_sem_tmo");
+    }
+    ss_log("ss_sem_lib", sem_sym);
+    if (!sem_sym) sem_sym = sem_any;
     S->get_cat  = (getid_fn)ds(0, "_ZNK3MWF6ObjMsg13GetCategoryIdEv");
     S->get_mid  = (getid_fn)ds(0, "_ZNK3MWF6ObjMsg12GetMessageIdEv");
     S->msg_ctor = (msg_ctor_fn)ds(0, "_ZN3MWF6ObjMsgC1Ejj");
@@ -478,8 +499,10 @@ static int hooks_on(void) {
     S->ss_inst = inst;
 
     uint32_t my_send = (uint32_t)&ss_send, my_sem = (uint32_t)&ss_sem;
+    if (sem_any != OSAL_IM_PLT) ss_log("ss_sem_plt", sem_any);   /* fallback constant would be stale */
     uint32_t send_real = slot_target(&L, send_slot, send_sym, my_send);
     uint32_t sem_real  = slot_target(&L, sem_slot, sem_sym, my_sem);
+    uint32_t sem_mine  = 1;
     /* In the emulator the slot is bound into libosal_uipc.so while dlsym(RTLD_DEFAULT) answers
      * with another library's osal_wai_sem_tmo. The bound value is what libObj really calls, so
      * keep it when it points into libosal_uipc.so's text. */
@@ -489,17 +512,26 @@ static int hooks_on(void) {
         if (L.osal_lo && v >= L.osal_lo && v < L.osal_hi) sem_real = v;
     }
     if (!send_real) { ss_log("ss_send_slot", *(volatile uint32_t *)send_slot); return hook_err(7); }
-    if (!sem_real)  { ss_log("ss_sem_slot", *(volatile uint32_t *)sem_slot); return hook_err(8); }
+    /* Another mod's hook in the sem slot (Screen Color). Never chain on top of it: if that hook
+     * already chains into ss_sem (we were ON under it before) we would build a loop. Leave the
+     * slot alone; plays still happen while that hook chains into ss_sem. */
+    if (!sem_real) {
+        ss_log("ss_sem_shared", *(volatile uint32_t *)sem_slot);
+        if (!sem_sym) return hook_err(8);
+        sem_real = sem_sym;
+        sem_mine = 0;
+    }
 
     S->send_real = (send_fn)send_real;
     S->sem_real  = (sem_fn)sem_real;
     S->send_slot = send_slot;
     S->sem_slot  = sem_slot;
+    S->sem_mine  = sem_mine;
     S->pending = 0;
     S->busy = 0;
     S->hooked = 1;
     __asm__ volatile("dsb" ::: "memory");
-    *(volatile uint32_t *)sem_slot = my_sem;
+    if (sem_mine) *(volatile uint32_t *)sem_slot = my_sem;
     *(volatile uint32_t *)send_slot = my_send;
     __asm__ volatile("dsb" ::: "memory");
     __asm__ volatile("isb" ::: "memory");
@@ -512,7 +544,8 @@ static void hooks_off(void) {
     uint32_t my_send = (uint32_t)&ss_send, my_sem = (uint32_t)&ss_sem;
     /* Put the real functions back (only where our hook is still the one installed). */
     if (*(volatile uint32_t *)S->send_slot == my_send) *(volatile uint32_t *)S->send_slot = (uint32_t)S->send_real;
-    if (*(volatile uint32_t *)S->sem_slot == my_sem)   *(volatile uint32_t *)S->sem_slot = (uint32_t)S->sem_real;
+    if (S->sem_mine && *(volatile uint32_t *)S->sem_slot == my_sem)
+        *(volatile uint32_t *)S->sem_slot = (uint32_t)S->sem_real;
     __asm__ volatile("dsb" ::: "memory");
     __asm__ volatile("isb" ::: "memory");
     S->hooked = 0;          /* the real pointers stay valid for threads already inside a hook */

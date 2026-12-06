@@ -9,7 +9,9 @@ rem    2  Verify  offline self-test, camera not touched
 rem    3  Deploy  load the Mods tab into camera RAM
 rem    4  Status  is the plugin running right now? (read-only)
 rem    5  LUTs    upload luts\*.cube to camera RAM /tmp_bt/ZVC/JERRY.BIN (Deploy does it too)
-rem  Or from a prompt: redeploy_a7c.bat check ^| verify ^| deploy ^| status ^| lut
+rem    6  All     Deploy + every prebuilt extra mod (Shutter Sound, Screen Color)
+rem               + up to 3 custom shutter sounds from sounds\ (.wav or .bin)
+rem  Or from a prompt: redeploy_a7c.bat check ^| verify ^| deploy ^| status ^| lut ^| all
 rem
 rem  Everything is RAM only (/tmp_bt). Battery out 30 s = stock again.
 rem  Deploy again after EVERY power-off.
@@ -51,10 +53,12 @@ echo   2  Verify   offline self-test, camera not needed
 echo   3  Deploy   load the Mods tab into the camera
 echo   4  Status   is the Mods plugin running now?
 echo   5  LUTs     upload the .cube files in luts\ to the camera
+echo   6  All      Deploy + Shutter Sound + Screen Color + sounds\ folder
 echo   Q  Quit
 echo.
-choice /c 12345Q /n /m "Pick 1-5 or Q: "
-if errorlevel 6 goto :eof
+choice /c 123456Q /n /m "Pick 1-6 or Q: "
+if errorlevel 7 goto :eof
+if errorlevel 6 set "MODE=all"& goto :dispatch
 if errorlevel 5 set "MODE=lut"& goto :dispatch
 if errorlevel 4 set "MODE=status"& goto :dispatch
 if errorlevel 3 set "MODE=deploy"& goto :dispatch
@@ -67,7 +71,8 @@ if /i "%MODE%"=="check"  goto :check
 if /i "%MODE%"=="deploy" goto :deploy
 if /i "%MODE%"=="status" goto :status
 if /i "%MODE%"=="lut"    goto :lut
-echo Unknown option "%MODE%". Use: check ^| verify ^| deploy ^| status ^| lut
+if /i "%MODE%"=="all"    goto :all
+echo Unknown option "%MODE%". Use: check ^| verify ^| deploy ^| status ^| lut ^| all
 exit /b 2
 
 :offline
@@ -115,6 +120,29 @@ pause
 call :camera deploy
 goto :result
 
+:all
+call :offline || (set RC=1& goto :result)
+echo.
+echo [offline] Checking the extra mods and custom sounds ...
+"%PY%" -I -B -W ignore ..\..\tools\a7c_mod_test_deploy.py --all --dry-run || (set RC=1& goto :result)
+echo.
+echo ============================================================
+echo  About to DEPLOY EVERYTHING to the camera. RAM only, nothing written to flash.
+echo  Same checklist as Deploy (3):
+echo    1. Camera FW 2.00, freshly booted (battery out 30 s if deployed before).
+echo    2. Bluetooth ON in the camera menu.
+echo    3. USB Connection = Mass Storage, cable plugged in directly.
+echo  Custom sounds: up to 3 .wav or .bin files in the sounds folder,
+echo  in name order = Custom 1, 2, 3 in Mods ^> Shutter Sound.
+echo  Takes 30-90 s. Do NOT unplug or touch the camera while it runs.
+echo ============================================================
+pause
+echo.
+echo [camera] Running deploy + extras ...
+powershell -NoProfile -Command "cmd /c '%PY% -u -I -B -W ignore ..\..\tools\a7c_mod_test_deploy.py --all --usb-backend libusb1 2>&1' | Tee-Object -Variable o; $rc=$LASTEXITCODE; $o | Out-File -FilePath '%LOG%' -Encoding utf8; exit $rc"
+set RC=%ERRORLEVEL%
+goto :result
+
 :lut
 call :offline || (set RC=1& goto :result)
 echo.
@@ -143,10 +171,13 @@ if /i "%MODE%"=="verify" goto :tail
 echo  Output saved to redeploy_last.log - send it to Claude.
 if /i "%MODE%"=="deploy" echo  If it says INSTALL_RC=0 then "im.elf PID changed": unplug and look for the Mods tab first.
 if /i "%MODE%"=="deploy" echo  Otherwise: unplug, battery out 30 s, power on, Bluetooth ON, replug, deploy again.
+if /i "%MODE%"=="all" echo  If it says INSTALL_RC=0 then "im.elf PID changed": unplug and look for the Mods tab first.
+if /i "%MODE%"=="all" echo  Otherwise: unplug, battery out 30 s, power on, Bluetooth ON, replug, try again.
 goto :tail
 :ok
 echo  OK.
 if /i "%MODE%"=="deploy" echo  Unplug USB, press MENU, open the Mods tab - far right.
+if /i "%MODE%"=="all" echo  Unplug USB, press MENU, Mods tab: turn Shutter Sound ON first, then Screen Color.
 :tail
 echo ------------------------------------------------------------
 pause

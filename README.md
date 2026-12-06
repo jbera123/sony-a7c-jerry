@@ -52,6 +52,9 @@ $env:PYTHONUTF8 = "1"
 .venv\Scripts\python.exe -u -I -B deploy_a7c_beta.py --mode luts --usb-backend libusb1
 # read-only: is the plugin running?
 .venv\Scripts\python.exe -u -I -B deploy_a7c_beta.py --mode status --usb-backend libusb1
+# everything in one session (menu option 6): deploy + src/mods/*/prebuilt/*.mod + sounds/ (max 3)
+.venv\Scripts\python.exe -I -B ..\..\tools\a7c_mod_test_deploy.py --all --dry-run   # offline check
+.venv\Scripts\python.exe -u -I -B ..\..\tools\a7c_mod_test_deploy.py --all --usb-backend libusb1
 ```
 - Always pass `--usb-backend libusb1`. The default `libusb0` is upstream's route.
 - Camera modes take 30 to 90 s. Use a timeout of at least 180 s.
@@ -89,7 +92,7 @@ To give the camera back to Windows as a normal USB drive: Device Manager → lib
 ## 7. Repo map
 | Path | What |
 |---|---|
-| `redeploy_a7c.bat` | Human menu: 1 Check, 2 Verify, 3 Deploy, 4 Status, 5 LUTs. Saves `redeploy_last.log` |
+| `redeploy_a7c.bat` | Human menu: 1 Check, 2 Verify, 3 Deploy, 4 Status, 5 LUTs, 6 All (Deploy + extra mods + `sounds/`). Saves `redeploy_last.log` |
 | `release/beta-stage1-ram/deploy_a7c_beta.py` | The deployer (all modes) |
 | `release/beta-stage1-ram/payloads/` + `MANIFEST.sha256` | 7 locked payloads, about 144 KiB. Never edit |
 | `release/beta-stage1-ram/a7c_pack_lut_bundle.py`, `docs/LUT_IMPORT_GUIDE.md` | Convert `.cube` LUTs into SD-card `/ZVC/*.bin` |
