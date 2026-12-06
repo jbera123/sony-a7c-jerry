@@ -1,0 +1,14 @@
+Cine10b.mod for Sony ILCE-7C FW 2.00 (39119_05.2021111501). EXPERIMENTAL, not yet run on a camera.
+
+Own code written for sony-a7c-jerry; it falls under this repository's license (see LICENSE).
+
+Facts it relies on:
+- The idea (edit av-cam's in-RAM movie-encoder rows to High 4:2:2 10-bit and redirect the 6K readout
+  path) and the patched byte sequences for the three code sites come from the A6400 Cine422 mod of
+  A6400-Extra-Menu (PolyForm Noncommercial), which is based on the MIT-licensed
+  ivica00/bionz-x-research mods/cine422. Used as reference only; no source copied.
+  https://github.com/PCIEARIA/A6400-Extra-Menu
+- Every address and stock byte was re-derived from the camera's own FW 2.00 av-cam.bin dump (static,
+  read-only); tests/test_cine10b_a7c.py checks them against the dump when present.
+- The six 0x295 -> 0x2d9 mode-table words (Stage "Full") are a hypothesis for the A7C layout, not
+  copied from the A6400.
