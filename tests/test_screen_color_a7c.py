@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 from elftools.elf.elffile import ELFFile
-from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_THUMB, Uc
+from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_HOOK_INTR, UC_MODE_THUMB, Uc
 from unicorn import arm_const as A
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -110,6 +110,12 @@ class ScreenColorBuild(unittest.TestCase):
                     u.reg_write(A.UC_ARM_REG_R0, st["get_ret"])
 
         u.hook_add(UC_HOOK_CODE, hook)
+
+        def intr(_u, _no, _d):  # svc from sc_log: count calls, answer open() with -EBADF
+            st["svc"] = st.get("svc", 0) + 1
+            u.reg_write(A.UC_ARM_REG_R0, 0xFFFFFFF7)
+
+        u.hook_add(UC_HOOK_INTR, intr)
 
         def call(sym, arg, cfg=None):
             if cfg is not None:

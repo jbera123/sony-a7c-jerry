@@ -49,9 +49,20 @@ separate block that saves with `Backup_write`. This mod never calls it.
 4. What each step looks like is unknown. The direction (lower = warmer) comes from Finder Color
    Temp. using steps 4..8 with -2 = warmer.
 
+## Emulator result (qemu-a7c on the Mac, 2026-12-06)
+
+- Mods > Screen Color shows `Mod Status` and `Color step`; Enter cycles the step.
+- ON: `getPanelColor` rc 0, read LCD step 7 and EVF step 7; `setPanelColor` select 3 rc 0.
+- All six steps (6, 9, 12, 15, 0, 3) sent with rc 0. Menu stayed responsive (risk 1 not seen).
+- OFF restored select 3 step 7, rc 0. Editing the step while OFF sent nothing. ON again re-read 7/7.
+- No file on /tmp, /etc, /setting, /system, /log, /lens or /cert changed during the test.
+- Not covered: the emulator has no real display processor, so the colour itself and the av-cam side
+  (where Backup_write would happen) are not exercised. The read-back 7/7 also differs from the
+  "6 = EVF stock" label (Finder Color Temp. 0 + 6); the camera log will show the real value.
+
 ## Test plan
 
-1. qemu-a7c: load the mod, switch ON and OFF, check the UI stays responsive, and check the guest
+1. Done (see above). qemu-a7c: load the mod, switch ON and OFF, check the UI stays responsive, and check the guest
    log for the VDF message and no writes to `/setting`.
 2. Camera, only with the user's OK: RAM-only deploy, try each step on the LCD and in the EVF,
    switch OFF, then cold start.

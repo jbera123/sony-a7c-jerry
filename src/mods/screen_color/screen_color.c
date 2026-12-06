@@ -19,8 +19,8 @@
  * Every libBizFw function is looked up by name with dlsym (called through libObj's PLT entry,
  * whose address the core relocates with RLC1), so no libBizFw base address is hard-coded.
  *
- * Untested: not yet run in qemu-a7c or on a camera. Open risks are listed in docs/SCREEN_COLOR.md
- * (the get/set calls wait for a reply from av-cam and run on the Mods menu thread).
+ * qemu-a7c test passed 2026-12-06 (ON, all six steps, OFF, ON again: every get/set rc 0, menu
+ * stayed responsive). Not yet run on a camera. Open risks are listed in docs/SCREEN_COLOR.md.
  */
 #include <stdint.h>
 
@@ -68,6 +68,36 @@ _Static_assert(sizeof(struct sc_state) <= 512, "ScreenColor bss");
 extern uint8_t __smod_bss[] __attribute__((visibility("hidden")));
 #define SC ((struct sc_state *)__smod_bss)
 
+/* ---- tiny log: /tmp_bt/mods/screen_color.log (RAM tmpfs), one "tag hex" line per event ---- */
+#define NR_write  4
+#define NR_open   5
+#define NR_close  6
+#define O_WRONLY_CREAT_APPEND 0x441
+static long sc_sys3(long n, long a, long b, long c) {
+    register long r0 __asm__("r0") = a;
+    register long r1 __asm__("r1") = b;
+    register long r2 __asm__("r2") = c;
+    register long r7 __asm__("r7") = n;
+    __asm__ volatile("svc #0" : "+r"(r0) : "r"(r1), "r"(r2), "r"(r7) : "memory");
+    return r0;
+}
+static void sc_log(const char *tag, uint32_t val) {
+    char b[40];
+    int n = 0;
+    while (tag[n] && n < 24) { b[n] = tag[n]; n++; }
+    b[n++] = ' ';
+    for (int sh = 28; sh >= 0; sh -= 4) {
+        unsigned d = (val >> sh) & 0xfu;
+        b[n++] = (char)(d < 10u ? '0' + d : 'a' + d - 10u);
+    }
+    b[n++] = '\n';
+    long fd = sc_sys3(NR_open, (long)"/tmp_bt/mods/screen_color.log", O_WRONLY_CREAT_APPEND, 0644);
+    if ((unsigned long)fd < 0xfffff001ul) {
+        (void)sc_sys3(NR_write, fd, (long)b, n);
+        (void)sc_sys3(NR_close, fd, 0, 0);
+    }
+}
+
 static void sc_zero(void *p, uint32_t n) {
     volatile uint8_t *b = (volatile uint8_t *)p;
     while (n--) *b++ = 0u;
@@ -86,6 +116,7 @@ static int sc_resolve(struct sc_state *s) {
         "_ZN17OBJAVBBCBASECLASS5VdfCh13getPanelColorERN3VDF33VDF_PRM_DISP_GET_PANEL_COLOR_COMPE");
     if (!s->ctor || !s->dtor || !s->set_prm_ctor || !s->get_prm_ctor || !s->set_color || !s->get_color) {
         s->last_err = -1;
+        sc_log("resolve_fail", 0);
         return 0;
     }
     s->magic = SC_MAGIC;
@@ -102,8 +133,10 @@ static int sc_get(struct sc_state *s, uint8_t *lcd, uint8_t *evf) {
     int r = s->get_color(s->vdfch, s->prm);
     s->dtor(s->vdfch);
     s->last_ret = r;
-    if (r != 0) { s->last_err = -2; return 0; }
     const uint8_t *b = (const uint8_t *)s->prm;
+    sc_log("get rc", (uint32_t)r);
+    sc_log("get lcd_evf", ((uint32_t)b[8] << 8) | b[9]);
+    if (r != 0) { s->last_err = -2; return 0; }
     if (b[8] > SC_STEP_MAX || b[9] > SC_STEP_MAX) { s->last_err = -3; return 0; }
     *lcd = b[8];   /* av-cam reply: byte 0 = LCD step, byte 1 = EVF step */
     *evf = b[9];
@@ -122,6 +155,8 @@ static int sc_set(struct sc_state *s, uint8_t sel, uint8_t step) {
     int r = s->set_color(s->vdfch, s->prm);
     s->dtor(s->vdfch);
     s->last_ret = r;
+    sc_log("set sel_step", ((uint32_t)sel << 8) | step);
+    sc_log("set rc", (uint32_t)r);
     if (r != 0) { s->last_err = -5; return 0; }
     return 1;
 }
