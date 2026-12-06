@@ -1,8 +1,19 @@
 # Roadmap: future work and how to optimize (2026-12-06)
 
 What works today on ILCE-7C FW 2.00, all RAM only: the Mods tab (MenuTouchFull, LookPicker with
-18 looks), and the Shutter Sound mod (see [SHUTTER_SOUND.md](SHUTTER_SOUND.md)). This list is for
-anyone who wants to pick up the next piece. Each item says what is known and where to start.
+18 looks), and the Shutter Sound mod (see [SHUTTER_SOUND.md](SHUTTER_SOUND.md)). Screen Color
+([SCREEN_COLOR.md](SCREEN_COLOR.md)) is built and emulator-tested, waiting for a camera test. How the pieces fit
+together: [HOW_IT_WORKS.md](HOW_IT_WORKS.md). This list is for anyone who wants to pick up the next piece.
+
+| Feature | Status (2026-12-06) |
+| --- | --- |
+| Mods tab, Menu Touch Full, Look Picker | Works on the camera |
+| Shutter Sound | Works on the camera |
+| Screen Color | Emulator pass, camera test pending |
+| Deploy fixes (second session, 512-byte hang, macOS hang) | Open, see section 1 |
+| Autostart, other firmware versions | Not started on purpose, see section 5 |
+
+Each item below says what is known and where to start.
 
 ## 1. Deploy and loader (highest value: every user hits these)
 
@@ -21,8 +32,8 @@ anyone who wants to pick up the next piece. Each item says what is known and whe
   `FD_CATALOG begin failed rc=-16` because `zvc_fl4` is still loaded and marked permanent. Better:
   detect this in preflight (look for `zvc_fl4` in `/proc/modules` and `/tmp_bt/mlv2`) and either
   skip straight to a "Mods already loaded" message or only upload the new mods.
-- **One deploy for everything.** Shutter Sound currently needs its own helper
-  (`tools/a7c_shutter_test_deploy.py`). Fold extra mods and sounds into the normal deploy and the
+- **One deploy for everything.** Extra mods currently need their own helpers
+  (`tools/a7c_shutter_test_deploy.py`, and the general `tools/a7c_mod_test_deploy.py --mod X.mod`). Fold extra mods and sounds into the normal deploy and the
   `redeploy_a7c.bat` menu. That means a new locked manifest entry, which is a release decision for
   the repo owner; agents must not edit `MANIFEST.sha256` on their own.
 - **Tests and CI.** The only workflow is the tag release. A small CI job could run the offline tests
@@ -38,16 +49,24 @@ See "Future work" in [SHUTTER_SOUND.md](SHUTTER_SOUND.md#future-work). Short ver
 - Confirm the 24 kHz rate by ear.
 - Make it firmware-version independent.
 
-## 3. Screen colour (LCD / EVF), in progress in a separate branch
+## 3. Screen Color (LCD / EVF)
 
-- v1 (the Panel Color step through the VDF message `0x0059000E`) works mechanically but only gives a
-  small visible change on the EVF. The firmware has no runtime LCD colour control on that path.
-- v2 is being built: the display pipeline's 3×3 colour matrix at phys `0xF3445300`. It has nine
-  signed 11-bit coefficients (512 = 1.0) plus an enable bit, and the same layout as the A6400
-  (reference: PCIEARIA/A6400-Extra-Menu `display_cal.c`, PolyForm NC, used as reference only). It is
-  a pure hardware register, with no flash involved. The firmware rewrites it on mode changes, so
-  the mod must re-apply it periodically. Next steps: presets and per-screen tuning, and a preview
-  while picking.
+See [SCREEN_COLOR.md](SCREEN_COLOR.md). Status 2026-12-06: built, offline tests and emulator pass,
+**camera test pending** (the emulator can't show colour).
+- Done: Mods > Screen Color with Tint (Warm, Cool, Green, Magenta) and Strength (5 to 50 %), live on
+  the screen while picking. It scales the display processor's 3×3 colour matrix (phys `0xF3445300`,
+  nine signed 11-bit coefficients, 512 = 1.0, enable bit at `+0x314`) and re-applies it every 100 ms
+  when the firmware writes its own matrix back. Pure hardware register, no flash.
+- Dropped: v1, the firmware's panel-colour step (VDF message `0x0059000E`). On the camera it only
+  gave a small change on the EVF; FW 2.00 has no runtime LCD colour control on that path.
+- Next, in order:
+  1. Camera test: does the LCD change, does the EVF, which matrix row is R/G/B, does the tint
+     survive menu, playback, LCD/EVF switching and movie mode. Read `screen_color.log` with
+     `--status`.
+  2. Fix the row order or strengths from that result.
+  3. Per-screen tuning if the EVF has its own matrix, then free R/G/B gains instead of presets.
+  4. Share one heartbeat hook between mods (Shutter Sound and Screen Color both hook
+     `osal_wai_sem_tmo`; today Shutter Sound must be turned ON first).
 - **Never** write the factory panel calibration (av-cam `ADJ_CMD_AVBB_PANELEVF_*`, Backup blocks
   0x5f/0x60). Those calls write flash and can miscalibrate a screen permanently.
 
